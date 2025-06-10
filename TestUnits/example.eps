@@ -1,0 +1,17 @@
+var maximum_health = 100
+
+while (true) {
+    var type = Integer(readline('输入一个数字 > '))
+    if (type < 0) {
+        output('数字 小于 0，请重试')
+        continue
+    }
++    if (type > maximum_health) {
+        output('数字 大于 最大生命值，请重试')
+        continue
+    }
+    var rest_health = maximum_health - type
+    break
+}
+
+output(rest_health)
