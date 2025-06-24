@@ -1,17 +1,15 @@
-var maximum_health = 100
-
-while (true) {
-    var type = Integer(readline('输入一个数字 > '))
-    if (type < 0) {
-        output('数字 小于 0，请重试')
-        continue
+function fibonacci(n) {
+    function closure(m) {
+        if (m < 2) {
+            return 1
+        }
+        return closure(m - 1) + closure(m - 2)
     }
-+    if (type > maximum_health) {
-        output('数字 大于 最大生命值，请重试')
-        continue
+    var res = []
+    for i from 0 to n {
+        res.append(closure(i))
     }
-    var rest_health = maximum_health - type
-    break
+    return res
 }
 
-output(rest_health)
+output(fibonacci(Integer(readline("输入长度："))))

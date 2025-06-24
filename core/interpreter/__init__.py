@@ -7,6 +7,7 @@ from abc import abstractmethod
 from .. import token
 from .. import parser
 from .. import exception
+from ..parser.nodes import FunctionCallNode
 
 
 class RuntimeResult:
@@ -67,6 +68,10 @@ class RuntimeResult:
 
 class SymbolTable:
     def __init__(self, parent=None):
+        """
+        Structure:
+            {'name': attribute, 'class': [attribute, {<objects>}]}
+        """
         self.symbol_table = {}
         self.parent = parent
 
@@ -217,13 +222,14 @@ class BaseFunction(BaseDataStructure):
 
 
 class Function(BaseFunction):
-    def __init__(self, name, body_node, arg_names, support_chinese):
+    def __init__(self, name, body_node, arg_names, support_chinese, father_call):
         super().__init__(name)
         self.value = f"<Function {self.name} @ self>"
         self.show_value = None
         self.body_node = body_node
         self.arg_names = arg_names
         self.support_chinese = support_chinese
+        self.father_call = father_call
 
     def execute(self, args, parent_symbol):
         res = RuntimeResult()
@@ -233,14 +239,14 @@ class Function(BaseFunction):
         res.register(self.check_and_populate_args(self.arg_names, args, exec_ctx))
         if res.should_return(): return res
 
-        res.register(interpreter.visit(self.body_node, exec_ctx, self.support_chinese))
+        res.register(interpreter.visit(self.body_node, exec_ctx, self.support_chinese, self.father_call))
 
         if res.should_return() and res.func_return_value is None: return res
         ret_value = res.func_return_value or Boolean(None)
         return res.success(ret_value)
 
     def copy(self):
-        copy = Function(self.name, self.body_node, self.arg_names, self.support_chinese)
+        copy = Function(self.name, self.body_node, self.arg_names, self.support_chinese, self.father_call)
         copy.set_pos(self.start_pos, self.end_pos)
         return copy
 
@@ -324,17 +330,16 @@ class BuiltinFunction(BaseFunction):
 
     def execute_Integer(self, symbol):
         try:
-            value = RuntimeResult().success(Integer(int(symbol.get('value').value)))
+            return RuntimeResult().success(Integer(int(symbol.get('value').value)))
         except (ValueError, TypeError):
             return RuntimeResult().failure(exception.TypeErrorForFC(
                 self.start_pos, self.end_pos,
                 f"The argument 'value' can not convert to 'Integer'"))
-        return value
     execute_Integer.arg_names = ['value']
 
     def execute_Integer_cnkeyword(self, symbol):
         return self.execute_Integer(symbol)
-    execute_Integer.arg_names = ['value']
+    execute_Integer_cnkeyword.arg_names = ['value']
 
     def execute_String(self, symbol):
         return RuntimeResult().success(String(str(symbol.get('value').value)))
@@ -372,7 +377,7 @@ class BuiltinFunction(BaseFunction):
 
 
 class Array(BaseDataStructure):
-    def __init__(self, element_nodes):
+    def __init__(self, element_nodes: list[BaseDataStructure]):
         super().__init__(self)
         self.value = element_nodes
         self.start_pos = self.end_pos = None
@@ -402,8 +407,28 @@ class Array(BaseDataStructure):
         if step is None: step = 1
         return self.value[from_:to:step], None
 
+    def add_to(self, other):
+        self.value.append(other)
+        return Array(self.value), None
+
+    def mul_by(self, other):
+        if not isinstance(other, Integer):
+            return None, RuntimeResult().failure(exception.TypeErrorForFC(
+                self.start_pos, self.end_pos,
+                f"The argument 'other' must be 'Integer', not '{type(other).__name__}'"))
+        return Array(self.value * int(other.value)), None
+
     def is_true(self):
         return len(self.value) > 0
+
+    # customize
+    def append(self, other):
+        self.value.append(other)
+        return BaseNullCallBackButValue(None)
+
+    def 添加(self, other):
+        self.value.append(other)
+        return BaseNullCallBackButValue(None)
 
     def __repr__(self):
         return f"[{', '.join([str(element) for element in self.value])}]"
@@ -730,10 +755,10 @@ class Float(BaseDataStructure):
 
 
 class Interpreter:
-    def visit(self, node, symbol: SymbolTable, support_chinese: bool):
+    def visit(self, node, symbol: SymbolTable, support_chinese: bool, father_call: BaseDataStructure | None):
         method = getattr(self, f"visit_{type(node).__name__}", self.no_visit_node)
         try:
-            return method(node, symbol, support_chinese)
+            return method(node, symbol, support_chinese, father_call)
         except decimal.Overflow:
             return RuntimeResult().failure(exception.OverflowErrorForFC(
                 node.pos_start, node.pos_end,
@@ -750,9 +775,9 @@ class Interpreter:
         raise Exception(f"No visit_{type(node).__name__} method include in Interpreter")
 
     # 语法
-    def visit_VarAssignNode(self, node, symbol, support_chinese):
+    def visit_VarAssignNode(self, node, symbol, support_chinese, father_call):
         res = RuntimeResult()
-        evaluated_value = res.register(self.visit(node.var_value_node, symbol, support_chinese))
+        evaluated_value = res.register(self.visit(node.var_value_node, symbol, support_chinese, father_call))
         if isinstance(evaluated_value, BaseNullCallBackButValue):
             evaluated_value = evaluated_value.copy_value
         if res.should_return(): return res
@@ -764,62 +789,102 @@ class Interpreter:
         return res.success(BaseNullCallBackButValue(evaluated_value))
 
     @staticmethod
-    def visit_VarAccessNode(node, symbol, support_chinese):
+    def visit_VarAccessNode(node, symbol, support_chinese, father_call):
         res = RuntimeResult()
+
+        before_node = node
+        if father_call is not None:
+            node = father_call
+
         symbol_value = symbol.get(node.var_name_token.value)
         if symbol_value is None:
-            return res.failure(exception.NameErrorForFC(node.var_name_token.pos_start, node.var_name_token.pos_end,
+            return res.failure(exception.NameErrorForFC(before_node.var_name_token.pos_start, before_node.var_name_token.pos_end,
                                                         f"'{node.var_name_token.value}' is not defined"))
         return res.success(symbol_value)
 
-    def visit_IfNode(self, node, symbol, support_chinese):
+    def visit_IfNode(self, node, symbol, support_chinese, father_call):
         res = RuntimeResult()
 
         for condition, expression, should_return_null in node.cases:
-            condition_value = res.register(self.visit(condition, symbol, support_chinese))
+            condition_value = res.register(self.visit(condition, symbol, support_chinese, father_call))
             if res.should_return(): return res
 
             if condition_value.is_true():
-                expression_value = res.register(self.visit(expression, symbol, support_chinese))
+                expression_value = res.register(self.visit(expression, symbol, support_chinese, father_call))
                 if res.should_return(): return res
                 return res.success(Boolean(None) if should_return_null else expression_value)
 
         if node.else_case:
             expr, should_return_null = node.else_case
-            else_value = res.register(self.visit(expr, symbol, support_chinese))
+            else_value = res.register(self.visit(expr, symbol, support_chinese, father_call))
             if res.should_return(): return res
             return res.success(Boolean(None) if should_return_null else else_value)
 
         return res.success(BaseNullCallBackButValue(None))
 
     @staticmethod
-    def visit_FunctionDefineNode(node, symbol, support_chinese):
+    def visit_FunctionDefineNode(node, symbol, support_chinese, father_call):
         res = RuntimeResult()
 
         func_name = node.var_name_token.value if node.var_name_token else None
         body_node = node.body_node
         arg_names = [arg_name.value for arg_name in node.arg_name_tokens]
-        func_value = Function(func_name, body_node, arg_names, support_chinese).set_pos(node.pos_start, node.pos_end)
+        func_value = Function(func_name, body_node, arg_names, support_chinese, father_call
+                              ).set_pos(node.pos_start, node.pos_end)
 
         if node.var_name_token:
             symbol.set(func_name, func_value)
 
         return res.success(func_value)
 
-    def visit_FunctionCallNode(self, node, symbol, support_chinese):
+    def visit_ClassCallNode(self, node, symbol, support_chinese, father_call):
+        res = RuntimeResult()
+
+        father_token_call = node.father_token_call
+        result = BaseNullCallBackButValue(None)
+        for child_node in node.child_nodes:
+            result = res.register(self.visit(child_node, symbol, support_chinese, father_token_call))
+            if res.should_return(): return res
+            if isinstance(child_node, parser.nodes.FunctionCallNode):
+                father_token_call = child_node.node_to_call
+            elif isinstance(child_node, parser.nodes.VarAccessNode):
+                father_token_call = child_node
+            else:
+                return res.failure(
+                    exception.SyntaxErrorForFC(
+                        child_node.pos_start, child_node.pos_end,
+                        "Invalid syntax"
+                    )
+                )
+
+        return res.success(result)
+
+    def visit_FunctionCallNode(self, node, symbol, support_chinese, father_call):
         res = RuntimeResult()
         args = []
 
-        value_to_call = res.register(self.visit(node.node_to_call, symbol, support_chinese))
+        value_to_call = res.register(self.visit(node.node_to_call, symbol, support_chinese, father_call))
         if res.should_return(): return res
         if isinstance(value_to_call, BuiltinFunction):
             if not support_chinese and value_to_call.is_chinese():
                 return res.failure(exception.NameErrorForFC(
                     node.node_to_call.pos_start, node.node_to_call.pos_end,
                     f"{node.node_to_call.var_name_token.value} is not defined."))
+
+        if father_call is not None:
+            for arg_node in node.arg_nodes:
+                args.append(res.register(self.visit(arg_node, symbol, support_chinese, None)))
+                if res.should_return(): return res
+            if not hasattr(value_to_call, node.node_to_call.var_name_token.value):
+                return res.failure(exception.NameErrorForFC(
+                    node.node_to_call.pos_start, node.node_to_call.pos_end,
+                    f"Method '{node.node_to_call.var_name_token.value}' is not defined."))
+
+            return res.success(getattr(value_to_call, node.node_to_call.var_name_token.value)(*args))
+
         value_to_call = value_to_call.copy().set_pos(node.pos_start, node.pos_end)
         for arg_node in node.arg_nodes:
-            args.append(res.register(self.visit(arg_node, symbol, support_chinese)))
+            args.append(res.register(self.visit(arg_node, symbol, support_chinese, father_call)))
             if res.should_return(): return res
 
         return_value = res.register(value_to_call.execute(args, symbol))
@@ -828,18 +893,18 @@ class Interpreter:
         return_value = return_value.set_pos(node.pos_start, node.pos_end)
         return res.success(return_value)
 
-    def visit_ForNode(self, node, symbol, support_chinese):
+    def visit_ForNode(self, node, symbol, support_chinese, father_call):
         res = RuntimeResult()
 
         var_name = node.var_name_token.value
-        start_value = res.register(self.visit(node.start_value_node, symbol, support_chinese))
+        start_value = res.register(self.visit(node.start_value_node, symbol, support_chinese, father_call))
         if not isinstance(start_value, Integer):
             return res.failure(exception.TypeErrorForFC(
                 node.start_value_node.pos_start, node.start_value_node.pos_end,
                 f"'{node.start_value_node.value}' is not an integer"))
         if res.should_return(): return res
 
-        end_value = res.register(self.visit(node.end_value_node, symbol, support_chinese))
+        end_value = res.register(self.visit(node.end_value_node, symbol, support_chinese, father_call))
         if not isinstance(end_value, Integer):
             return res.failure(exception.TypeErrorForFC(
                 node.end_value_node.pos_start, node.end_value_node.pos_end,
@@ -847,7 +912,7 @@ class Interpreter:
         if res.should_return(): return res
 
         if node.step_value_node:
-            step_value = res.register(self.visit(node.step_value_node, symbol, support_chinese))
+            step_value = res.register(self.visit(node.step_value_node, symbol, support_chinese, father_call))
             if not isinstance(step_value, Integer):
                 return res.failure(exception.TypeErrorForFC(
                     node.step_value_node.pos_start, node.step_value_node.pos_end,
@@ -859,41 +924,40 @@ class Interpreter:
         for i in range(int(start_value.value), int(end_value.value) + int(step_value.value),
                        int(step_value.value)):
             symbol.set(var_name, Integer(i))
-            res.register(self.visit(node.body_node, symbol, support_chinese))
+            res.register(self.visit(node.body_node, symbol, support_chinese, father_call))
             if res.should_return(): return res
             if res.loop_should_continue: continue
             if res.loop_should_break: break
 
         return res.success(BaseNullCallBackButValue(None))
 
-    def visit_WhileNode(self, node, symbol, support_chinese):
+    def visit_WhileNode(self, node, symbol, support_chinese, father_call):
         res = RuntimeResult()
 
-        while res.register(self.visit(node.condition_node, symbol, support_chinese)).is_true():
-            res.register(self.visit(node.body_node, symbol, support_chinese))
+        while res.register(self.visit(node.condition_node, symbol, support_chinese, father_call)).is_true():
+            res.register(self.visit(node.body_node, symbol, support_chinese, father_call))
             if res.should_return(): return res
             if res.loop_should_continue: continue
             if res.loop_should_break: break
-            if node.should_return_null: return res.success(BaseNullCallBackButValue(None))
 
         return res.success(BaseNullCallBackButValue(None))
 
     # 语法糖
-    def visit_SubBlockNode(self, node, symbol, support_chinese):
+    def visit_SubBlockNode(self, node, symbol, support_chinese, father_call):
         res = RuntimeResult()
 
-        value = res.register(self.visit(node.element_nodes, symbol, support_chinese))
+        value = res.register(self.visit(node.element_nodes, symbol, support_chinese, father_call))
         if res.should_return(): return res
 
-        from_index_token = res.register(self.visit(node.from_index_token, symbol, support_chinese))
+        from_index_token = res.register(self.visit(node.from_index_token, symbol, support_chinese, father_call))
         if res.should_return(): return res
         if node.to_index_token:
-            to_index_token = res.register(self.visit(node.to_index_token, symbol, support_chinese))
+            to_index_token = res.register(self.visit(node.to_index_token, symbol, support_chinese, father_call))
             if res.should_return(): return res
         else:
             to_index_token = None
         if node.step_token_token:
-            step_token_token = res.register(self.visit(node.step_token_token, symbol, support_chinese))
+            step_token_token = res.register(self.visit(node.step_token_token, symbol, support_chinese, father_call))
             if res.should_return(): return res
         else:
             step_token_token = None
@@ -903,36 +967,36 @@ class Interpreter:
         return res.success(result)
 
     @staticmethod
-    def visit_BooleanNode(node, symbol, support_chinese):
+    def visit_BooleanNode(node, symbol, support_chinese, father_call):
         return RuntimeResult().success(Boolean(node.boolean).set_pos(node.pos_start, node.pos_end))
 
     @staticmethod
-    def visit_StringNode(node, symbol, support_chinese):
+    def visit_StringNode(node, symbol, support_chinese, father_call):
         return RuntimeResult().success(String(node.token.value).set_pos(node.pos_start, node.pos_end))
 
     @staticmethod
-    def visit_IntegerNode(node, symbol, support_chinese):
+    def visit_IntegerNode(node, symbol, support_chinese, father_call):
         return RuntimeResult().success(Integer(node.token.value).set_pos(node.pos_start, node.pos_end))
 
     @staticmethod
-    def visit_FloatNode(node, symbol, support_chinese):
+    def visit_FloatNode(node, symbol, support_chinese, father_call):
         return RuntimeResult().success(Float(node.token.value, node.prec).set_pos(node.pos_start, node.pos_end))
 
-    def visit_ArrayNode(self, node, symbol, support_chinese):
+    def visit_ArrayNode(self, node, symbol, support_chinese, father_call):
         res = RuntimeResult()
         elements = []
 
         for element in node.element_nodes:
-            elements.append(res.register(self.visit(element, symbol, support_chinese)))
+            elements.append(res.register(self.visit(element, symbol, support_chinese, father_call)))
             if res.should_return(): return res
 
         return res.success(Array(elements).set_pos(node.pos_start, node.pos_end))
 
-    def visit_BinaryOperationNode(self, node, symbol, support_chinese):
+    def visit_BinaryOperationNode(self, node, symbol, support_chinese, father_call):
         res = RuntimeResult()
-        left = res.register(self.visit(node.left_node, symbol, support_chinese))
+        left = res.register(self.visit(node.left_node, symbol, support_chinese, father_call))
         if res.should_return(): return res
-        right = res.register(self.visit(node.right_node, symbol, support_chinese))
+        right = res.register(self.visit(node.right_node, symbol, support_chinese, father_call))
         if res.should_return(): return res
 
         if node.operator_token.type == token.tokens.PLUS:
@@ -967,19 +1031,19 @@ class Interpreter:
         else:
             return res.success(result.set_pos(node.pos_start, node.pos_end))
 
-    def visit_UnaryOperationNode(self, node, symbol, support_chinese):
+    def visit_UnaryOperationNode(self, node, symbol, support_chinese, father_call):
         res = RuntimeResult()
 
         if node.operator_token.type == token.tokens.MINUS:
-            number = res.register(self.visit(node.node, symbol, support_chinese))
+            number = res.register(self.visit(node.node, symbol, support_chinese, father_call))
             if res.should_return(): return res
             number, error = number.mul_by(Integer(-1))
         elif node.operator_token.type == token.tokens.NOT:
-            number = res.register(self.visit(node.node, symbol, support_chinese))
+            number = res.register(self.visit(node.node, symbol, support_chinese, father_call))
             if res.should_return(): return res
             number, error = number.eq_to(Boolean(False))
         else:
-            number = res.register(self.visit(node.node, symbol, support_chinese))
+            number = res.register(self.visit(node.node, symbol, support_chinese, father_call))
             if res.should_return(): return res
             number, error = number.mul_by(Integer(1))
 
@@ -989,30 +1053,30 @@ class Interpreter:
             return res.success(number.set_pos(node.pos_start, node.pos_end))
 
     @staticmethod
-    def visit_BreakNode(node, symbol, support_chinese):
+    def visit_BreakNode(node, symbol, support_chinese, father_call):
         return RuntimeResult().success_break()
 
     @staticmethod
-    def visit_ContinueNode(node, symbol, support_chinese):
+    def visit_ContinueNode(node, symbol, support_chinese, father_call):
         return RuntimeResult().success_continue()
 
-    def visit_ReturnNode(self, node, symbol, support_chinese):
+    def visit_ReturnNode(self, node, symbol, support_chinese, father_call):
         res = RuntimeResult()
         if node.node_to_return:
-            value = res.register(self.visit(node.node_to_return, symbol, support_chinese))
+            value = res.register(self.visit(node.node_to_return, symbol, support_chinese, father_call))
             if res.should_return(): return res
         else:
             value = Boolean(None)
 
         return res.success_return(value)
 
-    def visit_ExecutableNode(self, node, symbol, support_chinese):
+    def visit_ExecutableNode(self, node, symbol, support_chinese, father_call):
         res = RuntimeResult()
 
         result = []
 
         for element in node.element_nodes:
-            result.append(res.register(self.visit(element, symbol, support_chinese)))
+            result.append(res.register(self.visit(element, symbol, support_chinese, father_call)))
             if res.should_return(): return res
 
         return res.success(result[0] if len(result) == 1 else result)
@@ -1044,7 +1108,7 @@ SymbolTable_.set("整数", BuiltinFunction.Integer_cnkeyword)
 SymbolTable_.set("Float", BuiltinFunction.Float)
 SymbolTable_.set("小数", BuiltinFunction.Float_cnkeyword)
 SymbolTable_.set("String", BuiltinFunction.String)
-SymbolTable_.set("字符", BuiltinFunction.String_cnkeyword)
+SymbolTable_.set("文本", BuiltinFunction.String_cnkeyword)
 
 
 def run(syntax_: str, support_chinese_keyword: bool,
@@ -1059,7 +1123,7 @@ def run(syntax_: str, support_chinese_keyword: bool,
     ast = parser_.parse()
     if ast.error: return ast.error
 
-    interpreter = Interpreter().visit(ast.node, symbol, support_chinese_keyword)
+    interpreter = Interpreter().visit(ast.node, symbol, support_chinese_keyword, None)
     if interpreter.error: return interpreter.error
 
     return interpreter

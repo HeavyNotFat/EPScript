@@ -62,25 +62,31 @@ class FunctionCallNode:
             self.pos_end = self.node_to_call.pos_end
 
 
+class ClassCallNode:
+    def __init__(self, father_token_call, child_nodes):
+        self.father_token_call = father_token_call
+        self.child_nodes = child_nodes
+
+        self.pos_start = self.father_token_call.pos_start
+        self.pos_end = self.child_nodes[-1].pos_end
+
+
 class ForNode:
-    def __init__(self, var_name_token, start_value_node, end_value_node, body_node,
-                 step_value_node=None, should_return_null: bool = False):
+    def __init__(self, var_name_token, start_value_node, end_value_node, body_node, step_value_node=None):
         self.var_name_token = var_name_token
         self.start_value_node = start_value_node
         self.end_value_node = end_value_node
         self.step_value_node = step_value_node
         self.body_node = body_node
-        self.should_return_null = should_return_null
 
         self.pos_start = self.var_name_token.pos_start
         self.pos_end = self.body_node.pos_end
 
 
 class WhileNode:
-    def __init__(self, condition_node, body_node, should_return_null: bool = False):
+    def __init__(self, condition_node, body_node):
         self.condition_node = condition_node
         self.body_node = body_node
-        self.should_return_null = should_return_null
 
         self.pos_start = self.condition_node.pos_start
         self.pos_end = self.body_node.pos_end
@@ -160,8 +166,11 @@ class ArrayNode:
     def __init__(self, element_nodes):
         self.element_nodes = element_nodes
 
-        self.pos_start = self.element_nodes[0].pos_start
-        self.pos_end = self.element_nodes[len(self.element_nodes) - 1].pos_end
+        if len(self.element_nodes) > 0:
+            self.pos_start = self.element_nodes[0].pos_start
+            self.pos_end = self.element_nodes[len(self.element_nodes) - 1].pos_end
+        else:
+            self.pos_start = self.pos_end = None
 
 
 class FloatNode:

@@ -90,6 +90,8 @@ class Lexer:
                     return exception_returned, []
                 token.append(token_returned)
                 continue
+            elif self.current_char == "." or (self.chinese_keyword and self.current_char == "。"):
+                token.append(Token(tokens.DOT, pos_start=self.pos.copy()))
             elif self.current_char == "(" or (self.chinese_keyword and self.current_char == "（"):
                 token.append(Token(tokens.LEFT_PARENT, pos_start=self.pos.copy()))
             elif self.current_char == ")" or (self.chinese_keyword and self.current_char == "）"):

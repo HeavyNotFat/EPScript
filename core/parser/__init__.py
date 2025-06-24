@@ -46,6 +46,7 @@ class Parser:
 
     def parse(self) -> ParserResult:
         res = self.statements()
+
         if not res.error and self.current_token.type != token.tokens.EOF:
             return res.failure(exception.SyntaxErrorForFC(
                 self.current_token.pos_start, self.current_token.pos_end,
@@ -110,13 +111,13 @@ class Parser:
                 ))
             res.register(self.advance())
 
-            return res.success(nodes.WhileNode(condition, body, True))
+            return res.success(nodes.WhileNode(condition, body))
 
         body = res.register(self.statement())
         if res.error: return res
         res.register(self.advance())
 
-        return res.success(nodes.WhileNode(condition, body, False))
+        return res.success(nodes.WhileNode(condition, body))
 
     def for_expression(self):
         res = ParserResult()
@@ -183,7 +184,7 @@ class Parser:
 
             res.register(self.advance())
 
-            return res.success(nodes.ForNode(var_name, from_value, to_value, body, step_value, True))
+            return res.success(nodes.ForNode(var_name, from_value, to_value, body, step_value))
 
         body_nodes = res.register(self.statement())
         if res.error: return res
@@ -422,12 +423,10 @@ class Parser:
 
                 res.register(self.advance())
             return res.success(nodes.SubBlockNode(nodes.ArrayNode(elements), *index))
-        else:
-            self.reverse(1)
 
         return res.success(nodes.ArrayNode(elements))
 
-    def atom(self):
+    def atom(self, linking_call: bool = True):
         res = ParserResult()
         tok = self.current_token
         # 一元计算
@@ -479,6 +478,17 @@ class Parser:
                                                                   "Parenthesis is not closed, did you forget ')'?"))
                 res.register(self.advance())
                 return res.success(nodes.FunctionCallNode(nodes.VarAccessNode(function_calling), arg_values))
+            elif self.current_token.type == token.tokens.DOT and linking_call:
+                res.register(self.advance())
+
+                atom = []
+                while self.current_token.type == token.tokens.VARIABLE:
+                    atom.append(res.register(self.atom(False)))
+                    if res.error: return res
+
+                    res.register(self.advance())
+
+                return res.success(nodes.ClassCallNode(nodes.VarAccessNode(tok), atom))
             return res.success(nodes.VarAccessNode(tok))
 
         # 语法

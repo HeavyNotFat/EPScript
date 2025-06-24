@@ -71,6 +71,7 @@ AND = "AND"  # &
 OR = "OR"  # |
 NOT = "NOT"   # !
 ONION = "ONION"  # :
+DOT = "DOT"  # .
 
 EOF = "EOF"
 NEWLINE = "NEWLINE"
