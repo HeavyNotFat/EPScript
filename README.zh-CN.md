@@ -78,7 +78,6 @@ result = EPScript.core.interpret(source, False, path, "<module>")
 |:--|:--|
 | [`01_hello.eps`](examples/01_hello.eps) | 最短的程序，一次 `output` 调用 |
 | [`02_numbers.eps`](examples/02_numbers.eps) | 算术、乘方、小数除法 |
-<<<<<<< HEAD
 | [`03_branch.eps`](examples/03_branch.eps) | `if` / `else if` / `else`，带括号和不带括号的条件 |
 | [`04_loops.eps`](examples/04_loops.eps) | 带步长的 `for`、倒着数、`while`、`break` 和 `continue` |
 | [`05_fib.eps`](examples/05_fib.eps) | 函数里的递归 |
@@ -89,15 +88,25 @@ result = EPScript.core.interpret(source, False, path, "<module>")
 | [`10_text.eps`](examples/10_text.eps) | 字符串的下标、切片和重复 |
 | [`11_class.eps`](examples/11_class.eps) | 带构造方法、读写字段的方法的类 |
 | [`12_class.epsc`](examples/12_class.epsc) | 中文方言下的同一个例子 |
-=======
-| [`03_branch.eps`](examples/03_branch.eps) | `if` / `else`，带括号和不带括号的条件 |
-| [`04_loops.eps`](examples/04_loops.eps) | 带步长的 `for`、倒着数、`while` |
-| [`05_fib.eps`](examples/05_fib.eps) | 函数里的递归 |
-| [`06_arrays.eps`](examples/06_arrays.eps) | 用 `+` 往数组里加元素，以及 `+` 的追加语义 |
-| [`07_input.eps`](examples/07_input.eps) | `readline` 配合 `Integer` 和 `String` 转换 |
-| [`08_convert.eps`](examples/08_convert.eps) | 数字转文本、字符串重复 |
-| [`09_factorial.epsc`](examples/09_factorial.epsc) | 走完整套中文方言 |
->>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
+
+## IDLE
+
+图形界面在 `idle/` 下，从仓库根目录启动：
+
+```
+python -m idle
+```
+
+布局照着 toylang 的 IDLE：左边行号栏，`Edit` / `View` / `Run` 三个菜单，运行结果另开一个窗口收。
+
+![编辑器、补全弹窗和运行窗口](docs/idle.png)
+
+- `F5` 跑整个文件，`Alt+F5` 跑选中部分。运行窗口里输出是蓝色、报错是红色，最后一行是 `Run finished with exit code 0` 或 `-1`
+- `Ctrl+Space` 补全，输入 `.` 或 `。` 会自动弹成员列表。候选包括关键字、内置函数、文件里已有的名字和文件里定义的方法
+- `readline` 走运行窗口底部的输入行，程序在等待期间自己的状态不丢
+- `Ctrl+Shift+P` 打开偏好设置：字体、字号，预览用的是真正的高亮器
+- 颜色和默认字体来自 [idle/settings.json](idle/settings.json)，偏好设置写入 [idle/config.json](idle/config.json)，下次启动读的是它
+- 默认字体 JetBrains Mono 12；机器上没有这个字体时依次退回 Consolas、Menlo、Tk 固定字体
 
 ## 注释与书写格式
 
@@ -123,11 +132,7 @@ var a = 1; var b = 2; output(a + b)
 | Integer | `0`、`42`、`-7` | 任意精度，底层是 `Decimal` |
 | Float | `3.14`、`0.5` | 必须带小数点 |
 | String | `"text"`、`'text'` | 转义支持 `\n`、`\t`、`\\`、`\"`、`\'` |
-<<<<<<< HEAD
 | Boolean | `true`、`false` | 打印成 `true` 和 `false` |
-=======
-| Boolean | `true`、`false` | `output` 打印成 `1` 和 `0` |
->>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 | Null | `null` | 一条不产生值的语句也会得到它 |
 | Array | `[1, "two", [3]]`、`[]` | 元素类型可以混在一起 |
 
@@ -183,7 +188,6 @@ function sign(n) {
 }
 ```
 
-<<<<<<< HEAD
 条件可以用 `else if` 串联，单行块在两个分支上都能用：
 
 ```eps
@@ -199,9 +203,6 @@ if (points >= 90) {
 
 if (points >= 60) { output("passed") } else { output("failed") }
 ```
-=======
-没有 `else if`，要串联条件就在 `else` 块里再嵌一层 `if`。
->>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 
 ## 循环
 
@@ -223,7 +224,6 @@ while (n <= 8) {
 
 `for` 从第一个边界数到第二个边界，两端都包含，两个边界都必须是整数。`step` 可以省略，默认 `1`，写负数就倒着数。`while` 的条件外面的括号是必需的。
 
-<<<<<<< HEAD
 `break` 跳出最内层循环，`continue` 直接进入下一轮：
 
 ```eps
@@ -241,9 +241,6 @@ for i from 1 to 10 {
 
 output(total)
 ```
-=======
-`break` 和 `continue` 是保留字，也能解析，但目前会结束整个程序而不是结束循环，详见下面的「现状」。
->>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 
 ## 函数
 
@@ -257,7 +254,6 @@ output(add(2, 3))
 
 实参个数必须和声明完全一致。函数走完花括号还没执行到 `return`，返回 `null`。递归可以用，上限是 Python 自己的递归深度，因为求值器是沿着 AST 递归下去的。函数一定有名字，没有匿名函数，也没有默认参数。
 
-<<<<<<< HEAD
 ## 类
 
 类就是一个装方法的块。`类` 后面跟类名和一个只放 `函数` 的块；拿类名调用就造出实例，名为 `init` 或 `初始化` 的方法会当构造方法执行：
@@ -301,8 +297,6 @@ output(add(2, 3))
 
 构造方法按名字找，`init` 和 `初始化` 两种写法在两种方言下都认。
 
-=======
->>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 ## 数组
 
 ```eps
@@ -313,21 +307,15 @@ for i from 1 to 5 {
 }
 
 output(squares)
-<<<<<<< HEAD
 output(squares[0])
 output(squares[1:3])
 output(squares[-1])
 output(squares + 36)
 output(squares)
-=======
-output(squares + 36)
-output(squares + [36])
->>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 ```
 
 ```
 [1, 4, 9, 16, 25]
-<<<<<<< HEAD
 1
 [4, 9]
 25
@@ -362,26 +350,6 @@ total: 123
 ```
 
 单下标返回一个字符，双下标返回子串。别的类型要先转换，一般用 `String`。
-=======
-[1, 4, 9, 16, 25, 36]
-[1, 4, 9, 16, 25, 36, [36]]
-```
-
-数组可以用 `+` 扩容（返回新数组），也可以用 `a.append(x)` 或 `a.添加(x)` 原地追加。方法形式只在它是一条块的末尾时可靠，[example.eps](TestUnits/example.eps) 就是在 `for` 体末尾这么用的；放在别处，语法分析会跟丢下一行。
-
-目前还不能按下标取值。打印时元素之间用逗号隔开，字符串不带引号，所以 `[1, 2, "x"]` 显示成 `[1, 2, x]`。
-
-## 字符串
-
-字符串是不可变值，能做的只有三件事：用 `+` 拼接、用 `*` 重复、用 `==` / `!=` 比较。别的类型要先转换，一般用 `String`。
-
-```eps
-output("ab" * 3)
-output("total: " + String([1, 2, 3]))
-```
-
-空的字符串字面量会被词法分析器拒掉，下标取值也还不能用。
->>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 
 ## 内置函数
 
@@ -414,17 +382,11 @@ output("total: " + String([1, 2, 3]))
 | `to` | `到` | 循环终点 |
 | `step` | `每次` | 循环步长 |
 | `while` | `重复当` | 条件循环 |
-<<<<<<< HEAD
 | `break` | `停止` | 跳出最内层循环 |
 | `continue` | `跳过` | 进入下一轮 |
 | `return` | `返回` | 带返回值离开函数 |
 | `class` | `类` | 声明类 |
 | `self` | `自身` | 方法里的当前实例 |
-=======
-| `break` | `停止` | 循环控制，还没接上 |
-| `continue` | `跳过` | 循环控制，还没接上 |
-| `return` | `返回` | 带返回值离开函数 |
->>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 
 标点是一一对应的：
 
@@ -473,11 +435,7 @@ NameError: 'toatl' is not defined
 | `SyntaxError` | 语法分析匹配不上 |
 | `RegistrationError` | 词法分析遇到不认识的字符 |
 | `TypeError` | 运算符或实参类型不对 |
-<<<<<<< HEAD
 | `ValueError` | 除以零、对零取模，或下标越界 |
-=======
-| `ValueError` | 除以零或对零取模 |
->>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 | `NameError` | 读写没有声明过的名称 |
 | `OverflowError` | 数字超出 `Decimal` 的范围 |
 | `FileNotFoundError` | `run` 找不到文件 |
@@ -495,13 +453,20 @@ EPScript/
 │   ├── parser/            递归下降语法分析与 AST 节点
 │   ├── interpreter/       求值器、值类型、内置函数
 │   └── exception/         错误类和报错渲染
+├── idle/
+│   ├── __init__.py        编辑窗口、菜单、文件操作
+│   ├── highlight/         记号着色和括号配对
+│   ├── completion/        Ctrl+Space 补全弹窗
+│   ├── preference/        字体与颜色设置
+│   ├── run/               运行窗口、独立作用域、readline
+│   ├── settings.json      默认颜色、字体、缩进
+│   └── config.json        偏好设置写入的文件
 ├── examples/              本文用到的示例程序
 └── TestUnits/             更早的草稿程序
 ```
 
 ## 现状
 
-<<<<<<< HEAD
 上面写到的内容都按当前源码跑过。还没做的是设计上就没写的部分，不是缺陷：
 
 | 缺什么 | 说明 |
@@ -513,21 +478,3 @@ EPScript/
 | 命令行入口 | `.eps` 文件要通过 `run()` 或 `core.interpret` 跑 |
 | 测试套件 | [TestUnits/](TestUnits/) 里是两个示例程序，不是测试 |
 | 打包 | 没有 `pyproject.toml`，仓库本身就是包 |
-=======
-上面写到的内容都按当前源码跑过。下面的写法能被词法或语法识别，但行为还不对；每一条都是局部缺陷，不是设计上的缺失。
-
-| 写法 | 现在的表现 |
-|:--|:--|
-| `else if` | 语法报错：`Token cannot appear after previous tokens` |
-| `a[0]`、`s[1:3]` | 能解析，但切片直接返回 Python 的 list / str，打印时会触发内部错误 |
-| `a.append(x)`、`a.添加(x)` | 只有作为块内最后一条语句才可靠；放在别处，点调用会多吃一个记号，把下一条语句一起吞掉 |
-| `break`、`continue` | 循环标志会跑出循环，直接结束整个程序 |
-| `""` | 词法分析器把结尾的引号当成新字符串的开头：`String is not closed` |
-| `&`、`\|` | 能识别，但没有语法规则用到它们 |
-| 单行的 `} else { ... }` | 右花括号没被消费掉，语法报错 |
-| 单行的 `for ... { ... }` | `ForNode` 构造参数对不上，报 Python 的 `TypeError` |
-| `output(true)` | 打印 `1` / `0`；布尔值内部存的就是这两个文本，只有 `repr` 会显示 `true` / `false` |
-| `1 == 1.0` | 结果是 `false`，相等比较比的是字面量文本 |
-
-另外还缺：`.eps` 文件的命令行入口、测试套件、打包。[TestUnits/](TestUnits/) 里是两个更早的示例程序，读一个数字并打印斐波那契数列；它们现在仍然能跑，但依赖上面提到的 `.append` 那个毛病。
->>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df

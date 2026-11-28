@@ -206,15 +206,7 @@ class Lexer:
             elif end_symbol == "‘": end_symbol = "’"
 
         self.advance()
-<<<<<<< HEAD
         while self.current_char is not None and self.current_char != end_symbol:
-=======
-        while self.current_char != end_symbol:
-            if self.current_char is None:
-                return exception.SyntaxErrorForFC(
-                    start_pos, self.pos,
-                    f"String is not closed, did you forget {'\'"\'' if end_symbol == '"' else "\"'\""}?"), None
->>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
             escape_start_pos = self.pos.copy()
             if self.current_char == "\\":
                 self.advance()
@@ -237,7 +229,6 @@ class Lexer:
                 continue
             string_char += self.current_char
             self.advance()
-<<<<<<< HEAD
 
         # 空串时循环一次都不走，收尾引号要在这里吃掉
         if self.current_char != end_symbol:
@@ -246,11 +237,6 @@ class Lexer:
                 f"String is not closed, did you forget {'\'"\'' if end_symbol == '"' else "\"'\""}?"), None
 
         self.advance()
-=======
-            if self.current_char == end_symbol:
-                self.advance()
-                break
->>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
         return None, Token(tokens.STRING, string_char, pos_start=start_pos, pos_end=self.pos)
 
     def _make_numbers(self) -> tuple[exception.BaseExceptionForFC | None, Token | None]:

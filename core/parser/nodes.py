@@ -62,7 +62,6 @@ class FunctionCallNode:
             self.pos_end = self.node_to_call.pos_end
 
 
-<<<<<<< HEAD
 class ClassDefineNode:
     def __init__(self, class_name_token, method_nodes):
         self.class_name_token = class_name_token
@@ -85,8 +84,6 @@ class AttributeAssignNode:
         self.pos_end = self.value_node.pos_end
 
 
-=======
->>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 class ClassCallNode:
     def __init__(self, father_token_call, child_nodes):
         self.father_token_call = father_token_call
@@ -188,24 +185,16 @@ class SubBlockNode:
 
 
 class ArrayNode:
-<<<<<<< HEAD
     def __init__(self, element_nodes, pos_start=None, pos_end=None):
-=======
-    def __init__(self, element_nodes):
->>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
         self.element_nodes = element_nodes
 
         if len(self.element_nodes) > 0:
             self.pos_start = self.element_nodes[0].pos_start
             self.pos_end = self.element_nodes[len(self.element_nodes) - 1].pos_end
         else:
-<<<<<<< HEAD
             # 空数组没有元素可取位置，由调用方把方括号的位置传进来
             self.pos_start = pos_start
             self.pos_end = pos_end
-=======
-            self.pos_start = self.pos_end = None
->>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 
 
 class FloatNode:

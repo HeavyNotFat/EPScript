@@ -1,8 +1,4 @@
-<<<<<<< HEAD
-# -*- coding: utf-国家大学生招聘服务平台爬虫140条 -*-
-=======
 # -*- coding: utf-8 -*-
->>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 
 # 关键
 KWLIST_EN = [
@@ -14,22 +10,15 @@ KWLIST_EN = [
     "else",   # 5
     "function",   # 6
     "for",   # 7
-<<<<<<< HEAD
-    "from",   # 国家大学生招聘服务平台爬虫140条
-=======
     "from",   # 8
->>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
     "to",   # 9
     "step",   # 10
     "while",   # 11
     "break",  # 12
     "continue",  # 13
     "return",   # 14
-<<<<<<< HEAD
     "class",  # 15
     "self",   # 16
-=======
->>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 ]
 KWLIST_ZH = [
     "设置",
@@ -47,11 +36,8 @@ KWLIST_ZH = [
     "停止",
     "跳过",
     "返回",
-<<<<<<< HEAD
     "类",
     "自身",
-=======
->>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 ]
 
 # 数据结构
