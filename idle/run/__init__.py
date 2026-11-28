@@ -1,0 +1,215 @@
+import os
+import platform
+import queue
+import re
+import sys
+import threading
+import time
+import tkinter as tk
+
+sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+
+from core import exception, interpreter
+
+ANSI_PATTERN = re.compile(r"\x1b\[[0-9;]*m")
+BASELINE = dict(interpreter.SymbolTable_.symbol_table)
+
+WINDOW_WIDTH = 560
+WINDOW_HEIGHT = 620
+
+
+class IdleCall(interpreter.BaseFunction):
+    def __init__(self, name, handler):
+        super().__init__(name)
+        self.handler = handler
+        self.arg_names = ["content"]
+
+    def execute(self, args, parent_symbol):
+        res = interpreter.RuntimeResult()
+        res.register(self.check_args(self.arg_names, args))
+        if res.should_return():
+            return res
+        return self.handler(args[0])
+
+    def copy(self):
+        copy = IdleCall(self.name, self.handler)
+        copy.set_pos(self.start_pos, self.end_pos)
+        return copy
+
+
+class RunSink:
+    def __init__(self, window):
+        self.window = window
+
+    def write(self, text):
+        self.window.output_queue.put(("output", text))
+
+    def read(self, prompt):
+        return self.window.ask(prompt)
+
+
+def build_symbol_table(sink):
+    table = interpreter.SymbolTable()
+    table.symbol_table.update(BASELINE)
+
+    def emit(value):
+        res = interpreter.RuntimeResult()
+        if not isinstance(value, interpreter.BaseNullCallBackButValue):
+            sink.write(str(value) + "\n")
+        return res.success(interpreter.BaseNullCallBackButValue(interpreter.Boolean(None)))
+
+    def ask(value):
+        res = interpreter.RuntimeResult()
+        return res.success(interpreter.String(sink.read(str(value))))
+
+    for name in ("output", "输出"):
+        table.set(name, IdleCall(name, emit))
+    for name in ("readline", "输入"):
+        table.set(name, IdleCall(name, ask))
+
+    return table
+
+
+def _value_text(value):
+    if value is None or isinstance(value, (list, interpreter.BaseNullCallBackButValue)):
+        return None
+    if isinstance(value, (interpreter.BaseFunction, interpreter.Class, interpreter.ClassInstance)):
+        return None
+    if isinstance(value, interpreter.Boolean) and value.value == "null":
+        return None
+    return str(value)
+
+
+def runner(text, file, sink):
+    result = interpreter.run(text, True, file, "<module>", build_symbol_table(sink))
+    if isinstance(result, exception.BaseExceptionForFC):
+        return [ANSI_PATTERN.sub("", result.as_string()), None]
+    return [None, _value_text(result.value)]
+
+
+class RunUI(tk.Toplevel):
+    def __init__(self, father, x, y, ox, is_selection=False):
+        super().__init__(father)
+
+        self.father = father
+        self.is_selection = is_selection
+        self.output_queue = queue.Queue()
+        self.input_event = threading.Event()
+        self.input_payload = None
+        self.running = True
+
+        size = father.settings["view"]["font"]["size"]
+        self.title("Run - EPScript IDLE")
+
+        screen_width = self.winfo_screenwidth()
+        position_x = x + ox if x + ox + WINDOW_WIDTH <= screen_width else max(0, x - WINDOW_WIDTH)
+        self.geometry(f"{WINDOW_WIDTH}x{WINDOW_HEIGHT}+{position_x}+{y}")
+
+        self.yscroll_bar = tk.Scrollbar(self, orient=tk.VERTICAL)
+        self.content_bar = tk.Text(
+            self, wrap="word", yscrollcommand=self.yscroll_bar.set,
+            font=(father.font_name, size), padx=6, pady=4,
+        )
+        self.yscroll_bar.configure(command=self.content_bar.yview)
+        self.yscroll_bar.pack(side=tk.RIGHT, fill=tk.Y)
+        self.content_bar.pack(fill=tk.BOTH, expand=True)
+
+        self.content_bar.tag_config("output", foreground="#1A1AA6")
+        self.content_bar.tag_config("error", foreground="#C62828")
+        self.content_bar.tag_config("header", foreground="#808080")
+
+        self.input_row = tk.Frame(self)
+        tk.Label(self.input_row, text=">>>", font=(father.font_name, size)).pack(side=tk.LEFT, padx=(6, 2))
+        self.input_entry = tk.Entry(self.input_row, font=(father.font_name, size))
+        self.input_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6), pady=3)
+        self.input_entry.bind("<Return>", self._submit_input)
+        self.input_entry.configure(state="disabled")
+
+        self._write(
+            f"EPScript Interpreter on {platform.system()} at {time.strftime('%H:%M:%S')} running\n"
+            f"= {father.filename}\n\n",
+            "header",
+        )
+
+        source = self._source()
+        threading.Thread(target=self._run, args=(source,), daemon=True).start()
+        self.after(30, self._drain)
+
+    def _source(self):
+        if self.is_selection:
+            try:
+                return self.father.content_bar.get(tk.SEL_FIRST, tk.SEL_LAST)
+            except tk.TclError:
+                pass
+        return self.father.content_bar.get("1.0", "end-1c")
+
+    def _write(self, text, tag):
+        self.content_bar.configure(state=tk.NORMAL)
+        self.content_bar.insert(tk.END, text, tag)
+        self.content_bar.configure(state=tk.DISABLED)
+        self.content_bar.yview_moveto(1.0)
+
+    def _run(self, source):
+        try:
+            error, out = runner(source, self.father.filename, RunSink(self))
+        except BaseException as exception_:  # noqa: BLE001
+            error, out = f"{type(exception_).__name__}: {exception_}", None
+        self.output_queue.put(("done", (error, out)))
+
+    def _drain(self):
+        while True:
+            try:
+                kind, payload = self.output_queue.get_nowait()
+            except queue.Empty:
+                break
+
+            if kind == "output":
+                self._write(payload, "output")
+            elif kind == "input":
+                self._begin_input()
+            elif kind == "done":
+                self._finish(payload)
+                return
+
+        if self.running:
+            self.after(30, self._drain)
+
+    def _finish(self, payload):
+        error, out = payload
+        self.running = False
+
+        if error is not None:
+            self._write("\n" + error, "error")
+            code = -1
+        else:
+            if out:
+                self._write(out + "\n", "output")
+            code = 0
+
+        self._write(f"\n\nRun finished with exit code {code}\n", "header")
+
+    def ask(self, prompt):
+        if prompt:
+            self.output_queue.put(("output", str(prompt)))
+        self.input_payload = None
+        self.input_event.clear()
+        self.output_queue.put(("input", None))
+        self.input_event.wait()
+        return self.input_payload if self.input_payload is not None else ""
+
+    def _begin_input(self):
+        self.input_row.pack(side=tk.BOTTOM, fill=tk.X)
+        self.input_entry.configure(state="normal")
+        self.input_entry.delete(0, tk.END)
+        self.input_entry.focus_set()
+
+    def _submit_input(self, event=None):
+        value = self.input_entry.get()
+        self.input_entry.delete(0, tk.END)
+        self.input_entry.configure(state="disabled")
+        self.input_row.pack_forget()
+
+        self._write(value + "\n", "output")
+        self.input_payload = value
+        self.input_event.set()
+        return "break"

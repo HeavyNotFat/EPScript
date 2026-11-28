@@ -4,7 +4,11 @@
 
 EPScript is a small scripting language implemented in pure Python: a hand-written lexer, a recursive-descent parser, and an evaluator that walks the resulting AST. The pipeline lives in `core/` and imports nothing outside the standard library, so there is no install step and no dependency to manage.
 
+<<<<<<< HEAD
 The feature set stays close to the basics: values, arithmetic, `if`, `for`, `while`, functions, classes, arrays, strings, and six built-in functions. The one unusual trait is that every keyword and every bracket has a Chinese spelling next to the ASCII one, and both spellings go through the same parser. Files written the Chinese way use the `.epsc` extension, the ASCII dialect uses `.eps`.
+=======
+The feature set stays close to the basics: values, arithmetic, `if`, `for`, `while`, functions, arrays, strings, and six built-in functions. The one unusual trait is that every keyword and every bracket has a Chinese spelling next to the ASCII one, and both spellings go through the same parser. Files written the Chinese way use the `.epsc` extension, the ASCII dialect uses `.eps`.
+>>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 
 ```eps
 function fib(n) {
@@ -78,6 +82,7 @@ Each file in `examples/` can be loaded with `run("examples/<file>")`.
 |:--|:--|
 | [`01_hello.eps`](examples/01_hello.eps) | the smallest program, a single `output` call |
 | [`02_numbers.eps`](examples/02_numbers.eps) | arithmetic, powers, decimal division |
+<<<<<<< HEAD
 | [`03_branch.eps`](examples/03_branch.eps) | `if` / `else if` / `else`, with and without parentheses |
 | [`04_loops.eps`](examples/04_loops.eps) | `for` with a step, counting down, `while`, `break` and `continue` |
 | [`05_fib.eps`](examples/05_fib.eps) | recursion inside a function |
@@ -88,6 +93,15 @@ Each file in `examples/` can be loaded with `run("examples/<file>")`.
 | [`10_text.eps`](examples/10_text.eps) | string indexing, slicing and repetition |
 | [`11_class.eps`](examples/11_class.eps) | a class with a constructor and methods that read and write fields |
 | [`12_class.epsc`](examples/12_class.epsc) | the same idea in the Chinese dialect |
+=======
+| [`03_branch.eps`](examples/03_branch.eps) | `if` / `else`, with and without parentheses |
+| [`04_loops.eps`](examples/04_loops.eps) | `for` with a step, counting down, `while` |
+| [`05_fib.eps`](examples/05_fib.eps) | recursion inside a function |
+| [`06_arrays.eps`](examples/06_arrays.eps) | building an array with `+`, and how `+` appends |
+| [`07_input.eps`](examples/07_input.eps) | `readline` plus `Integer` and `String` conversion |
+| [`08_convert.eps`](examples/08_convert.eps) | formatting numbers, repeating strings |
+| [`09_factorial.epsc`](examples/09_factorial.epsc) | the Chinese dialect end to end |
+>>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 
 ## Comments and layout
 
@@ -113,7 +127,11 @@ Indentation does not matter. Braces define blocks, and a block may hold a single
 | Integer | `0`, `42`, `-7` | Arbitrary precision, backed by `Decimal`. |
 | Float | `3.14`, `0.5` | Must contain a decimal point. |
 | String | `"text"`, `'text'` | Escapes: `\n`, `\t`, `\\`, `\"`, `\'`. |
+<<<<<<< HEAD
 | Boolean | `true`, `false` | Printed as `true` and `false`. |
+=======
+| Boolean | `true`, `false` | `output` prints them as `1` and `0`. |
+>>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 | Null | `null` | Also the value of a statement that produces nothing. |
 | Array | `[1, "two", [3]]`, `[]` | Elements may mix types. |
 
@@ -144,7 +162,11 @@ A few rules are worth knowing up front:
 
 - `+` needs two strings. `"a" + 1` is a `TypeError`; write `"a" + String(1)`.
 - `"ab" * 3` repeats a string.
+<<<<<<< HEAD
 - `array + value` returns a new array with one more element; the left side is left alone. `array + [value]` adds the array itself, it does not concatenate.
+=======
+- `array + value` appends exactly one element. `array + [value]` appends the array, it does not concatenate.
+>>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 - `<`, `<=`, `>`, `>=` work on numbers only. `==` and `!=` work on any two values of the same kind.
 - `!` negates a parenthesised condition: `!(a == b)`. There are no `and` / `or` operators; nest the conditions instead.
 
@@ -169,6 +191,7 @@ function sign(n) {
 }
 ```
 
+<<<<<<< HEAD
 Conditions chain with `else if`, and a one-line block works on both branches:
 
 ```eps
@@ -184,6 +207,9 @@ if (points >= 90) {
 
 if (points >= 60) { output("passed") } else { output("failed") }
 ```
+=======
+There is no `else if`. Nesting an `if` inside the `else` block is the way to chain conditions.
+>>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 
 ## Loops
 
@@ -205,6 +231,7 @@ while (n <= 8) {
 
 `for` counts from the first bound to the second, inclusive on both ends, and both bounds must be integers. `step` is optional and defaults to `1`; a negative step counts down. `while` requires the parentheses around its condition.
 
+<<<<<<< HEAD
 `break` leaves the innermost loop, `continue` skips to its next iteration:
 
 ```eps
@@ -222,6 +249,9 @@ for i from 1 to 10 {
 
 output(total)
 ```
+=======
+`break` and `continue` are reserved words and are parsed, but they currently end the whole program instead of the loop. See [Status](#status).
+>>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 
 ## Functions
 
@@ -235,6 +265,7 @@ output(add(2, 3))
 
 The argument count has to match the declaration exactly. A function that reaches its closing brace without `return` yields `null`. Recursion works, bounded by Python's own recursion limit because the evaluator recurses along the AST. Functions are always named: there are no anonymous functions and no default parameter values.
 
+<<<<<<< HEAD
 ## Classes
 
 A class is a named block of methods. `class` takes a name and a body of `function` declarations; calling the class builds an instance, and a method named `init` runs as the constructor:
@@ -279,6 +310,8 @@ A few rules:
 
 The constructor is found by name: `init` or `初始化`, either one in either dialect.
 
+=======
+>>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 ## Arrays
 
 ```eps
@@ -289,15 +322,21 @@ for i from 1 to 5 {
 }
 
 output(squares)
+<<<<<<< HEAD
 output(squares[0])
 output(squares[1:3])
 output(squares[-1])
 output(squares + 36)
 output(squares)
+=======
+output(squares + 36)
+output(squares + [36])
+>>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 ```
 
 ```
 [1, 4, 9, 16, 25]
+<<<<<<< HEAD
 1
 [4, 9]
 25
@@ -332,6 +371,26 @@ total: 123
 ```
 
 A subscript returns a one-character String or a String slice. Other types are converted first, usually with `String`.
+=======
+[1, 4, 9, 16, 25, 36]
+[1, 4, 9, 16, 25, 36, [36]]
+```
+
+Arrays grow either with `+`, which returns a new array, or in place with `a.append(x)` and `a.添加(x)`. The method form is only reliable as the last statement of a block, which is how [example.eps](TestUnits/example.eps) uses it inside its `for` body; anywhere else the parser loses track of the following line. See [Status](#status).
+
+There is no indexing yet. When printed, elements are separated by commas and strings lose their quotes, so `[1, 2, "x"]` comes out as `[1, 2, x]`.
+
+## Strings
+
+Strings are immutable values with three operations: concatenation with `+`, repetition with `*` and comparison with `==` / `!=`. Anything else is converted first, usually with `String`.
+
+```eps
+output("ab" * 3)
+output("total: " + String([1, 2, 3]))
+```
+
+Empty string literals are rejected by the lexer, and subscripts are not available yet.
+>>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 
 ## Built-in functions
 
@@ -364,11 +423,17 @@ Chinese mode accepts English keywords as well, so both can appear in one file. A
 | `to` | `到` | loop end |
 | `step` | `每次` | loop step |
 | `while` | `重复当` | conditional loop |
+<<<<<<< HEAD
 | `break` | `停止` | leave the innermost loop |
 | `continue` | `跳过` | skip to the next iteration |
 | `return` | `返回` | leave a function with a value |
 | `class` | `类` | declare a class |
 | `self` | `自身` | the instance inside a method |
+=======
+| `break` | `停止` | loop control, not wired up |
+| `continue` | `跳过` | loop control, not wired up |
+| `return` | `返回` | leave a function with a value |
+>>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 
 Punctuation is mapped one to one:
 
@@ -417,7 +482,11 @@ The output is coloured with ANSI escapes and follows East Asian character widths
 | `SyntaxError` | The parser cannot match the grammar. |
 | `RegistrationError` | The lexer meets a character it does not know. |
 | `TypeError` | An operand or argument has the wrong type. |
+<<<<<<< HEAD
 | `ValueError` | Division or modulo by zero, or an index outside a value. |
+=======
+| `ValueError` | Division or modulo by zero. |
+>>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 | `NameError` | Reading or reassigning an undeclared name. |
 | `OverflowError` | A number leaves the `Decimal` range. |
 | `FileNotFoundError` | `run` cannot find the file. |
@@ -441,6 +510,7 @@ EPScript/
 
 ## Status
 
+<<<<<<< HEAD
 Everything documented above was run against the current source. What is left is design that has not been built, not defects:
 
 | Missing | Notes |
@@ -452,3 +522,21 @@ Everything documented above was run against the current source. What is left is 
 | command-line runner | `.eps` files run through `run()` or `core.interpret` |
 | test suite | [TestUnits/](TestUnits/) holds two sample programs, not tests |
 | packaging | no `pyproject.toml`; the repository itself is the package |
+=======
+Everything documented above was run against the current source. The parts below are recognised by the lexer or parser but do not behave correctly yet; each is a local defect rather than a missing design.
+
+| Construct | What happens |
+|:--|:--|
+| `else if` | Parser error: `Token cannot appear after previous tokens` |
+| `a[0]`, `s[1:3]` | Parsed, but the slice is a raw Python list or str, so printing it raises an internal error |
+| `a.append(x)`, `a.添加(x)` | Works only as the last statement of a block; elsewhere the dot-call path skips a token and takes the next statement with it |
+| `break`, `continue` | The loop flag escapes its loop and ends the program |
+| `""` | The lexer reads the closing quote as a new string: `String is not closed` |
+| `&`, `\|` | Lexed, but no parser rule uses them |
+| `} else { ... }` on one line | The closing brace is left over: parser error |
+| `for ... { ... }` on one line | Python `TypeError` from the `ForNode` constructor |
+| `output(true)` | Prints `1` / `0`; the boolean keeps that text internally and only its `repr` says `true` / `false` |
+| `1 == 1.0` | `false`; equality compares the values as written |
+
+Also missing: a command-line runner for `.eps` files, a test suite, and packaging. The two programs in [TestUnits/](TestUnits/) are older samples that read a number and print a Fibonacci list; they still run, but they lean on the `.append` quirk above.
+>>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df

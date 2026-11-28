@@ -20,6 +20,7 @@ def run(codes):
 
 if __name__ == "__main__":
     os.system("color 0")
+<<<<<<< HEAD
     try:
         while True:
             r = run(input(">>> "))
@@ -27,4 +28,8 @@ if __name__ == "__main__":
             print(r)
     except (EOFError, KeyboardInterrupt):
         pass
+=======
+    while True:
+        print(run(input(">>> ")))
+>>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 

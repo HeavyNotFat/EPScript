@@ -191,7 +191,11 @@ class Parser:
 
         res.register(self.advance())
 
+<<<<<<< HEAD
         return res.success(nodes.ForNode(var_name, from_value, to_value, body_nodes, step_value))
+=======
+        return res.success(nodes.ForNode(var_name, from_value, to_value, body_nodes, step_value, False))
+>>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 
     def function_expression(self):
         res = ParserResult()
@@ -250,6 +254,7 @@ class Parser:
             ))
 
         res.register(self.advance())
+<<<<<<< HEAD
 
         while self.current_token.type == token.tokens.NEWLINE:
             res.register(self.advance())
@@ -260,6 +265,9 @@ class Parser:
         else:
             body_node = res.register(self.statements())
             if res.error: return res
+=======
+        body_node = res.register(self.statements())
+>>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 
         if self.current_token.type != token.tokens.RIGHT_FLAG:
             return res.failure(exception.SyntaxErrorForFC(
@@ -270,6 +278,7 @@ class Parser:
         if res.error: return res
         return res.success(nodes.FunctionDefineNode(var_name, arg_name_tokens, body_node))
 
+<<<<<<< HEAD
     def class_expression(self):
         res = ParserResult()
 
@@ -315,12 +324,22 @@ class Parser:
     def if_expression(self):
         res = ParserResult()
         all_cases = res.register(self.if_expression_cases((4,)))
+=======
+    def if_expression(self):
+        res = ParserResult()
+        all_cases = res.register(self.if_expression_cases(token.tokens.KWLIST_EN[4]))
+>>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
         if res.error: return res
         cases, else_case = all_cases
         return res.success(nodes.IfNode(cases, else_case))
 
     def if_expression_b(self):
+<<<<<<< HEAD
         return self.if_expression_cases((5, 4))
+=======
+        return self.if_expression_cases(f'{token.tokens.KWLIST_EN[5]} {token.tokens.KWLIST_EN[4]}|'
+                                        f'{token.tokens.KWLIST_ZH[5]} {token.tokens.KWLIST_EN[4]}')
+>>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 
     def if_expression_c(self):
         res = ParserResult()
@@ -347,6 +366,7 @@ class Parser:
                 expr = res.register(self.statement())
                 if res.error: return res
                 else_case = (expr, False)
+<<<<<<< HEAD
 
                 if self.current_token.type == token.tokens.RIGHT_FLAG:
                     res.register(self.advance())
@@ -355,6 +375,9 @@ class Parser:
                         self.current_token.pos_start, self.current_token.pos_end,
                         "Codes are not closed, did you forget '}'?"
                     ))
+=======
+                # res.register(self.advance())
+>>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 
         return res.success(else_case)
 
@@ -380,6 +403,7 @@ class Parser:
 
         return res.success((cases, else_case))
 
+<<<<<<< HEAD
     def if_expression_cases(self, keyword_indexes: tuple[int, ...]):
         res = ParserResult()
         cases = []
@@ -392,6 +416,28 @@ class Parser:
                     f"Expected '{token.tokens.KWLIST_EN[index]}'"
                 ))
             res.register(self.advance())
+=======
+    def if_expression_cases(self, case_keyword):
+        res = ParserResult()
+        cases = []
+        case_keyword = case_keyword.split("|")
+
+        check = False
+        for case_word in case_keyword:
+            case_word = case_word.split()
+            for word in case_word:
+                if not self.current_token.matches(token.tokens.KEYWORD, word):
+                    check = exception.SyntaxErrorForFC(
+                        self.current_token.pos_start, self.current_token.pos_end,
+                        f"Expected '{case_word}'"
+                    )
+                else:
+                    check = True
+
+                res.register(self.advance())
+        if isinstance(check, str):
+            return res.failure(check)
+>>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 
         condition = res.register(self.condition())
         if res.error: return res
@@ -412,11 +458,14 @@ class Parser:
 
             if self.current_token.type == token.tokens.RIGHT_FLAG:
                 res.register(self.advance())
+<<<<<<< HEAD
             else:
                 return res.failure(exception.SyntaxErrorForFC(
                     self.current_token.pos_start, self.current_token.pos_end,
                     "Codes are not closed, did you forget '}'?"
                 ))
+=======
+>>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
             all_cases = res.register(self.if_expression_b_or_c())
             if res.error: return res
             new_cases, else_case = all_cases
@@ -444,7 +493,10 @@ class Parser:
     def list_expression(self):
         res = ParserResult()
         elements = []
+<<<<<<< HEAD
         pos_start = self.current_token.pos_start.copy()
+=======
+>>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 
         while self.current_token.type not in (token.tokens.COMMA, token.tokens.RIGHT_BRACKET):
             element = res.register(self.statements())
@@ -460,7 +512,10 @@ class Parser:
             res.register(self.advance())
 
         res.register(self.advance())
+<<<<<<< HEAD
         pos_end = self.current_token.pos_start.copy()
+=======
+>>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
         if self.current_token.type == token.tokens.LEFT_BRACKET:
             res.register(self.advance())
             index = []
@@ -478,6 +533,7 @@ class Parser:
                     ))
 
                 res.register(self.advance())
+<<<<<<< HEAD
             if not index:
                 return res.failure(exception.SyntaxErrorForFC(
                     self.current_token.pos_start, self.current_token.pos_end,
@@ -583,6 +639,11 @@ class Parser:
         elif self.current_token.type == token.tokens.DOT and linking_call:
             return self.member_access(nodes.VarAccessNode(tok))
         return res.success(nodes.VarAccessNode(tok))
+=======
+            return res.success(nodes.SubBlockNode(nodes.ArrayNode(elements), *index))
+
+        return res.success(nodes.ArrayNode(elements))
+>>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 
     def atom(self, linking_call: bool = True):
         res = ParserResult()
@@ -613,12 +674,50 @@ class Parser:
                                                             "Expected '('"))
 
         elif tok.type == token.tokens.VARIABLE:
+<<<<<<< HEAD
             return self.identifier(tok, linking_call)
 
         elif tok.matches(token.tokens.KEYWORD, token.tokens.KWLIST_EN[16]) or \
                 tok.matches(token.tokens.KEYWORD, token.tokens.KWLIST_ZH[16]):
             # self 也按标识符走，后面的点和下标照样能接
             return self.identifier(tok, linking_call)
+=======
+            res.register(self.advance())
+            if self.current_token.type == token.tokens.COPY:
+                res.register(self.advance())
+                expr = res.register(self.condition())
+                if res.error: return res
+                return res.success(nodes.VarAssignNode(tok, expr, True))
+            elif self.current_token.type == token.tokens.LEFT_PARENT:
+                res.register(self.advance())
+                function_calling = tok
+                arg_values = []
+
+                while self.current_token.type not in (token.tokens.RIGHT_PARENT, token.tokens.RIGHT_FLAG):
+                    condition = res.register(self.condition())
+                    if res.error: return res
+                    arg_values.append(condition)
+                    if self.current_token.type == token.tokens.COMMA:
+                        res.register(self.advance())
+
+                if self.current_token.type != token.tokens.RIGHT_PARENT:
+                    return res.failure(exception.SyntaxErrorForFC(tok.pos_start, self.current_token.pos_end,
+                                                                  "Parenthesis is not closed, did you forget ')'?"))
+                res.register(self.advance())
+                return res.success(nodes.FunctionCallNode(nodes.VarAccessNode(function_calling), arg_values))
+            elif self.current_token.type == token.tokens.DOT and linking_call:
+                res.register(self.advance())
+
+                atom = []
+                while self.current_token.type == token.tokens.VARIABLE:
+                    atom.append(res.register(self.atom(False)))
+                    if res.error: return res
+
+                    res.register(self.advance())
+
+                return res.success(nodes.ClassCallNode(nodes.VarAccessNode(tok), atom))
+            return res.success(nodes.VarAccessNode(tok))
+>>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 
         # 语法
         elif tok.matches(token.tokens.KEYWORD, token.tokens.KWLIST_EN[0]) or \
@@ -667,6 +766,7 @@ class Parser:
             if res.error: return res
             return res.success(function_expression)
 
+<<<<<<< HEAD
         elif tok.matches(token.tokens.KEYWORD, token.tokens.KWLIST_EN[15]) or \
                 tok.matches(token.tokens.KEYWORD, token.tokens.KWLIST_ZH[15]):
             res.register(self.advance())
@@ -674,6 +774,8 @@ class Parser:
             if res.error: return res
             return res.success(class_expression)
 
+=======
+>>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
         elif tok.matches(token.tokens.KEYWORD, token.tokens.KWLIST_EN[7]) or \
                 tok.matches(token.tokens.KEYWORD, token.tokens.KWLIST_ZH[7]):
             res.register(self.advance())
@@ -699,7 +801,11 @@ class Parser:
 
         elif tok.type == token.tokens.STRING:
             res.register(self.advance())
+<<<<<<< HEAD
             return self.subscript(nodes.StringNode(tok))
+=======
+            return res.success(nodes.StringNode(tok))
+>>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
 
         # 括号展开
         elif tok.type == token.tokens.LEFT_PARENT:
@@ -761,6 +867,7 @@ class Parser:
                 more_statements = False
 
             if not more_statements: break
+<<<<<<< HEAD
             statement_result = self.statement()
             statement = res.try_register(statement_result)
             if not statement:
@@ -768,6 +875,11 @@ class Parser:
                 # 停在块的收尾或文件末尾算正常结束，其余位置说明这句真的写错了
                 if self.current_token.type not in (token.tokens.RIGHT_FLAG, token.tokens.EOF):
                     return res.failure(statement_result.error)
+=======
+            statement = res.try_register(self.statement())
+            if not statement:
+                self.reverse(res.to_reverse_count)
+>>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
                 more_statements = False
                 continue
             statements.append(statement)
@@ -801,8 +913,15 @@ class Parser:
 
         expr = res.register(self.condition())
         if res.error:
+<<<<<<< HEAD
             # 条件里已经给出了具体原因，别再盖成一句笼统的提示
             return res
+=======
+            return res.failure(exception.SyntaxErrorForFC(
+                self.current_token.pos_start, self.current_token.pos_end,
+                "Expected 'Integer' , 'Float' or 'String'"
+            ))
+>>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
         return res.success(expr)
 
     def binary_operation(self, function: callable, operators: list):
