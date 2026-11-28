@@ -760,6 +760,7 @@ EPScript/
 │   ├── settings.json      默认颜色、字体、缩进
 │   └── config.json        偏好设置写入的文件
 ├── examples/              本文用到的示例程序
+├── bench/                 基准脚本（fib、循环、调用、导入）
 └── TestUnits/             更早的草稿程序
 ```
 

@@ -762,6 +762,7 @@ EPScript/
 │   ├── settings.json      default colours, font and indent
 │   └── config.json        what the preference dialog writes
 ├── examples/              the programs used in this README
+├── bench/                 benchmark script (fib, loops, calls, imports)
 └── TestUnits/             older scratch programs
 ```
 

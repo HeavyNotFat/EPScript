@@ -24,10 +24,7 @@ class IdleCall(interpreter.BaseFunction):
         self.arg_names = ["content"]
 
     def execute(self, args, parent_symbol):
-        res = interpreter.RuntimeResult()
-        res.register(self.check_args(self.arg_names, args))
-        if res.should_return():
-            return res
+        self.check_args(self.arg_names, args)
         return self.handler(args[0])
 
     def copy(self):
@@ -52,14 +49,12 @@ def build_symbol_table(sink):
     table.symbol_table.update(BASELINE)
 
     def emit(value):
-        res = interpreter.RuntimeResult()
         if not isinstance(value, interpreter.BaseNullCallBackButValue):
             sink.write(str(value) + "\n")
-        return res.success(interpreter.BaseNullCallBackButValue(interpreter.Boolean(None)))
+        return interpreter.BaseNullCallBackButValue(interpreter.Boolean(None))
 
     def ask(value):
-        res = interpreter.RuntimeResult()
-        return res.success(interpreter.String(sink.read(str(value))))
+        return interpreter.String(sink.read(str(value)))
 
     for name in ("output", "输出"):
         table.set(name, IdleCall(name, emit))

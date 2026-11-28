@@ -9,6 +9,8 @@ SYMBOL_MARKS = "~`!@#$%^&*()+-={}|[]:\\\";'<>?,./！￥……（）——【】�
 
 
 class Position:
+    __slots__ = ("index", "column", "line", "code", "quote_file", "quote_module")
+
     def __init__(self, index, column, line, code, quote_file, quote_module):
         self.index = index
         self.column = column
@@ -28,6 +30,8 @@ class Position:
 
 
 class Token:
+    __slots__ = ("type", "value", "addition", "pos_start", "pos_end")
+
     def __init__(self, type_, value: typing.Any | None=None, addition: typing.Any | None=None,
                  pos_start: Position | None = None, pos_end: Position | None = None):
         self.type = type_

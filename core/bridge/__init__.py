@@ -10,21 +10,21 @@ ANSI_PATTERN = re.compile(r"\x1b\[[0-9;]*m")
 
 
 class PythonFunction(interpreter.BaseFunction):
+    __slots__ = ("function", "value")
+
     def __init__(self, name, function):
         super().__init__(name)
         self.function = function
         self.value = f"<Python Function {self.name}>"
 
     def execute(self, args, parent_symbol):
-        res = interpreter.RuntimeResult()
-
         try:
             value = self.function(*[to_python(item) for item in args])
         except Exception as error:
-            return res.failure(exception.RuntimeErrorForFC(
+            raise exception.RuntimeErrorForFC(
                 self.start_pos, self.end_pos,
-                f"Python function '{self.name}' raised {type(error).__name__}: {error}"))
-        return res.success(to_epscript(value))
+                f"Python function '{self.name}' raised {type(error).__name__}: {error}")
+        return to_epscript(value)
 
     def copy(self):
         copy = PythonFunction(self.name, self.function)
@@ -36,6 +36,8 @@ class PythonFunction(interpreter.BaseFunction):
 
 
 class PythonObject(interpreter.BaseDataStructure):
+    __slots__ = ("value",)
+
     def __init__(self, value):
         super().__init__(self)
         self.value = value
@@ -51,19 +53,17 @@ class PythonObject(interpreter.BaseDataStructure):
         return to_epscript(value)
 
     def call_attribute(self, name, args, start_pos, end_pos):
-        res = interpreter.RuntimeResult()
-
         try:
             attribute = self.get_attribute(name)
         except AttributeError:
-            return res.failure(exception.NameErrorForFC(
+            raise exception.NameErrorForFC(
                 start_pos, end_pos,
-                f"'{name}' is not defined on {self!r}"))
+                f"'{name}' is not defined on {self!r}")
 
         if not isinstance(attribute, PythonFunction):
-            return res.failure(exception.TypeErrorForFC(
+            raise exception.TypeErrorForFC(
                 start_pos, end_pos,
-                f"'{name}' on {self!r} is not callable"))
+                f"'{name}' on {self!r} is not callable")
 
         attribute.set_pos(start_pos, end_pos)
         return attribute.execute(args, None)
@@ -122,6 +122,8 @@ def to_epscript(value):
 
 
 class Script:
+    __slots__ = ("symbol",)
+
     def __init__(self, symbol):
         self.symbol = symbol
 
@@ -136,10 +138,11 @@ class Script:
         if not isinstance(function, interpreter.Function):
             raise TypeError(f"'{name}' is not a function")
 
-        outcome = function.execute([to_epscript(item) for item in args], interpreter.SymbolTable_)
-        if outcome.error is not None:
-            raise RuntimeError(ANSI_PATTERN.sub("", outcome.error.as_string()))
-        return to_python(outcome.value)
+        try:
+            outcome = function.execute([to_epscript(item) for item in args], interpreter.SymbolTable_)
+        except exception.BaseExceptionForFC as error:
+            raise RuntimeError(ANSI_PATTERN.sub("", error.as_string()))
+        return to_python(outcome)
 
 
 def load(path, support_chinese=None):
