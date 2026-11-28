@@ -19,6 +19,10 @@ KWLIST_EN = [
     "return",   # 14
     "class",  # 15
     "self",   # 16
+    "super",  # 17
+    "abstract",  # 18
+    "static",  # 19
+    "extends",  # 20
 ]
 KWLIST_ZH = [
     "设置",
@@ -38,6 +42,10 @@ KWLIST_ZH = [
     "返回",
     "类",
     "自身",
+    "父类",
+    "抽象",
+    "静态",
+    "继承",
 ]
 
 # 数据结构

@@ -12,6 +12,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core import interpreter, token
 
 from . import completion
+from . import editing
 from . import highlight
 from . import preference
 from . import run as runner
@@ -113,6 +114,7 @@ class IdleFunction:
         self.idle.filename = filename
         self.idle.saved_lines = self.idle.lines()
         self.idle.update_line()
+        self.idle.update_status()
         return True
 
     @staticmethod
@@ -139,8 +141,9 @@ class IdleFunction:
                 pass
         run_ui = []
 
+        x, y = self.idle.outer_position()
         window = runner.RunUI(
-            self.idle, self.idle.winfo_x(), self.idle.winfo_y(),
+            self.idle, x, y,
             self.idle.winfo_width(), is_selection,
         )
         run_ui.append(window)
@@ -159,16 +162,18 @@ class Idle(tk.Tk):
         self.font_name = self._pick_font(self.settings["view"]["font"]["name"])
         self.font_size = int(self.settings["view"]["font"]["size"])
         self.highlight_job = None
+        self.suppress_completion = False
 
         self.title(f"{self.filename} | {APP_TITLE}")
-        self.geometry("900x640+140+90")
-        self.minsize(560, 400)
+        self.geometry("560x700+140+60")
+        self.minsize(340, 550)
 
         self._build_menu()
         self._build_view()
         self._bind_events()
 
         self.completion = completion.CompletionPopup(self)
+        self.assistant = editing.Assistant(self)
         self.set_content(
             "# F5 运行全文，Alt+F5 运行选中，Ctrl+Space 补全\n"
             "# F5 run whole file, Alt+F5 run selection, Ctrl+Space complete\n"
@@ -222,6 +227,9 @@ class Idle(tk.Tk):
         self["menu"] = menu_bar
 
     def _build_view(self):
+        self.status_bar = tk.Frame(self, bg="#F0F0F0")
+        self.status_bar.pack(side=tk.BOTTOM, fill=tk.X)
+
         self.yscroll_bar = tk.Scrollbar(self, orient=tk.VERTICAL)
         self.line_bar = tk.Text(
             self, width=3, bg="#E8E8E8", state=tk.DISABLED, yscrollcommand=self.yscroll_bar.set,
@@ -247,6 +255,15 @@ class Idle(tk.Tk):
         colors = self.settings["highlight"]
         for tag in ("keyword", "builtin", "number", "string", "comment"):
             self.content_bar.tag_config(tag, foreground=colors[tag])
+        self.content_bar.tag_config("match", background="#CFE3FF")
+        self.content_bar.tag_config("error_line", background="#FDE7E9")
+
+        self.status_left = tk.Label(self.status_bar, text="", anchor="w", bg="#F0F0F0", fg="#333333",
+                                    padx=8, pady=1, font=(self.font_name, 8))
+        self.status_left.pack(side="left")
+        self.status_right = tk.Label(self.status_bar, text="", anchor="e", bg="#F0F0F0", fg="#666666",
+                                     padx=8, pady=1, font=(self.font_name, 8))
+        self.status_right.pack(side="right")
 
     def _bind_events(self):
         self.bind("<F5>", lambda event: IdleFunction(self).run())
@@ -260,6 +277,7 @@ class Idle(tk.Tk):
         self.bind("<Control-P>", lambda event: self.open_preference())
 
         self.content_bar.bind("<KeyRelease>", self._collect)
+        self.content_bar.bind("<ButtonRelease-1>", lambda event: self.update_status(), add="+")
         self.content_bar.bind("<Return>", self._on_return)
         self.content_bar.bind("<Tab>", self._on_tab)
         self.content_bar.bind("<Shift-Tab>", self._on_shift_tab)
@@ -275,27 +293,52 @@ class Idle(tk.Tk):
         self.line_bar.yview_moveto(first)
 
     def _collect(self, event=None):
+        char = event.char if event is not None else ""
+        word_char = bool(char) and bool(re.match(r"\w", char))
+
         if self.completion.is_open():
-            start, prefix = self.completion.word_before_cursor()
-            if not self.completion.refilter(prefix):
+            if char and not word_char and char not in (".", "。"):
                 self.completion.close()
             else:
-                self.completion.word_start = start
-        elif event is not None and event.char in (".", "。"):
+                start, prefix = self.word_before_cursor()
+                if not prefix or not self.completion.refilter(prefix):
+                    self.completion.close()
+                else:
+                    self.completion.word_start = start
+        elif char in (".", "。") and not self.suppress_completion:
             self.after(10, lambda: self.completion.open(members=True))
+        elif word_char and not self.suppress_completion:
+            start, prefix = self.word_before_cursor()
+            if len(prefix) >= 2 and self.completion.has_candidates(prefix):
+                self.after(10, lambda: self.completion.open(members=False))
 
+        if char and not word_char:
+            self.suppress_completion = False
+
+        self.content_bar.tag_remove("error_line", "1.0", "end")
         self.update_line()
         self.schedule_highlight()
+        self.update_status()
 
     def _on_return(self, event=None):
         if self.completion.is_open():
             self.completion.accept()
+            return "break"
+        if self.assistant.on_return(event):
+            self.update_line()
+            self.schedule_highlight()
+            self.update_status()
             return "break"
         return IdleFunction.auto_indent(event)
 
     def _on_tab(self, event=None):
         if self.completion.is_open():
             self.completion.accept()
+            return "break"
+        if self.assistant.expand_snippet():
+            self.update_line()
+            self.schedule_highlight()
+            self.update_status()
             return "break"
         self.content_bar.insert(tk.INSERT, " " * int(self.settings["indent"]))
         return "break"
@@ -320,6 +363,7 @@ class Idle(tk.Tk):
         return "break"
 
     def _on_escape(self, event=None):
+        self.suppress_completion = True
         if not self.completion.is_open():
             return None
         self.completion.close()
@@ -336,6 +380,42 @@ class Idle(tk.Tk):
 
     def lines(self):
         return self.content_bar.get("1.0", "end-1c").split("\n")
+
+    def word_before_cursor(self):
+        index = self.content_bar.index(tk.INSERT)
+        prefix = ""
+        while True:
+            previous = self.content_bar.index(f"{index} -1c")
+            if previous == index:
+                break
+            char = self.content_bar.get(previous, index)
+            if not re.match(r"\w", char):
+                break
+            prefix = char + prefix
+            index = previous
+        return index, prefix
+
+    def update_status(self):
+        line, column = self.content_bar.index(tk.INSERT).split(".")
+        name = os.path.basename(self.filename) if self.filename != "undefined" else "untitled.eps"
+        mark = "*" if self.is_modified() else ""
+        self.status_left.configure(text=f"{name}{mark}")
+        self.status_right.configure(text=f"Ln {line}, Col {int(column) + 1}")
+
+    def mark_error_line(self, line_number):
+        self.content_bar.tag_remove("error_line", "1.0", "end")
+        self.content_bar.tag_add("error_line", f"{line_number}.0", f"{line_number}.end +1c")
+        self.content_bar.see(f"{line_number}.0")
+        self.content_bar.mark_set(tk.INSERT, f"{line_number}.0")
+        self.content_bar.focus_set()
+        self.update_status()
+
+    def outer_position(self):
+        # wm_geometry 里的坐标才是 geometry() 认的那套，winfo_x/y 会差一圈窗口边框
+        match = re.match(r"\d+x\d+\+(-?\d+)\+(-?\d+)", self.wm_geometry())
+        if match:
+            return int(match.group(1)), int(match.group(2))
+        return self.winfo_x(), self.winfo_y()
 
     def is_modified(self):
         return self.lines() != self.saved_lines
@@ -361,6 +441,7 @@ class Idle(tk.Tk):
         self.saved_lines = self.lines()
         self.update_line()
         self.update_highlight()
+        self.update_status()
 
     def confirm_save(self):
         if not self.is_modified():

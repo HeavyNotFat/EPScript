@@ -1,4 +1,4 @@
-{
+﻿{
     "indent": 4,
     "highlight": {
         "keyword": "#C46A00",
@@ -18,7 +18,7 @@
     "view": {
         "font": {
             "name": "JetBrains Mono",
-            "size": 12
+            "size": 10
         }
     }
 }

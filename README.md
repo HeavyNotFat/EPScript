@@ -89,6 +89,8 @@ Each file in `examples/` can be loaded with `run("examples/<file>")`.
 | [`10_text.eps`](examples/10_text.eps) | string indexing, slicing and repetition |
 | [`11_class.eps`](examples/11_class.eps) | a class with a constructor and methods that read and write fields |
 | [`12_class.epsc`](examples/12_class.epsc) | the same idea in the Chinese dialect |
+| [`13_oop.eps`](examples/13_oop.eps) | inheritance, `super`, abstract methods, statics, private fields and `toString` |
+| [`14_oop.epsc`](examples/14_oop.epsc) | the same OOP pieces in the Chinese dialect |
 
 ## IDLE
 
@@ -102,12 +104,16 @@ It follows the layout of toylang's IDLE: a line-number gutter on the left, `Edit
 
 ![The editor, the completion popup and the run window](docs/idle.png)
 
-- `F5` runs the whole file, `Alt+F5` runs the selection. The run window prints in blue, errors in red, and closes with `Run finished with exit code 0` or `-1`.
-- `Ctrl+Space` offers completions, and typing `.` or `。` opens the member list. Candidates are the keywords, the built-in functions, every name already in the file, and the methods defined in it.
+- `F5` runs the whole file, `Alt+F5` runs the selection. The run window prints in blue, errors in red, and closes with `Run finished with exit code 0` or `-1`; a failing run also highlights the reported line in the editor and puts the caret there.
+- Completion opens while you type (two characters is enough), after `.` or `。` for member lists, and on `Ctrl+Space`. Candidates are the keywords, the built-in functions, every name already in the file, and the methods defined in it.
+- Brackets and quotes close themselves. Typing the closing character steps over it, `Backspace` removes an empty pair, and typing an opener over a selection wraps the selection.
+- `Enter` between a pair opens the block and leaves the caret on the indented line; a closer typed on a blank line dedents first.
+- `Tab` expands snippets: `if`, `while`, `for`, `function`, `class`, `var`, and the Chinese `如果`, `重复当`, `循环`, `函数`, `类`, `设置`.
+- `Ctrl+/` toggles `#` comments on the selected lines, and the bracket next to the caret is matched with its partner.
 - `readline` is served by an input row at the bottom of the run window, so the program keeps its own state while waiting.
 - `Ctrl+Shift+P` opens the preference dialog: font family, font size, and a live preview using the real highlighter.
 - Colours and the default font come from [idle/settings.json](idle/settings.json); the dialog writes [idle/config.json](idle/config.json), which is what the next start reads.
-- The default font is JetBrains Mono at 12. If the family is missing, the editor falls back to Consolas, Menlo, then the Tk fixed font.
+- The default font is JetBrains Mono at 10, in a portrait window (560x700). If the family is missing, the editor falls back to Consolas, Menlo, then the Tk fixed font.
 
 ## Comments and layout
 
@@ -289,15 +295,183 @@ p.show()
 
 `self` is bound inside every method and points at the instance being called. Fields appear the first time a method assigns them: there is no declaration block, and reading a field that was never set reports `NameError`. A method that returns `self` can be chained, so `bag.add(1).add(2)` works, and anything that produces an instance can be used the same way: `boxes[0].show()`, `make().show()`.
 
+### Constructor
+
+A method named `init` (or `初始化`) is the constructor and runs when the class is called. It is inherited: a child without its own `init` uses the parent's, and `super.init(...)` calls the parent's when it does have one. A class with no constructor accepts no arguments.
+
+### Inheritance
+
+```eps
+class Animal {
+    function init(name) {
+        self._name = name
+    }
+
+    function speak() {
+        return "..."
+    }
+
+    function describe() {
+        return self._name + " says " + self.speak()
+    }
+}
+
+class Dog extends Animal {
+    function init(name) {
+        super.init(name)
+    }
+
+    function speak() {
+        return "woof"
+    }
+}
+
+var d = Dog("Rex")
+output(d.describe())
+```
+
+```
+Rex says woof
+```
+
+`extends` names the parent; the Chinese dialect writes `类 狗 继承 动物`. `super` (Chinese `父类`) starts at the parent of the class that *defines* the method, so a three-level chain still resolves one step at a time.
+
+### Polymorphism
+
+`describe` lives in `Animal`, but `self.speak()` reaches `Dog.speak`: a method is looked up on the instance's own class first, then up the chain. `isinstance(value, Class)` (Chinese `属于`) asks whether a value belongs to a class or to any of its parents:
+
+```eps
+class Animal {
+    function speak() {
+        return "..."
+    }
+
+    function describe() {
+        return "it says " + self.speak()
+    }
+}
+
+class Dog extends Animal {
+    function speak() {
+        return "woof"
+    }
+}
+
+output(Animal().describe())
+output(Dog().describe())
+output(isinstance(Dog(), Animal))
+```
+
+```
+it says ...
+it says woof
+true
+```
+
+### Abstraction
+
+`abstract function` declares a method without an implementation. A class that still has an unimplemented abstract method cannot be created:
+
+```eps
+class Shape {
+    abstract function area() {
+    }
+}
+
+class Square extends Shape {
+    function init(side) {
+        self._side = side
+    }
+
+    function area() {
+        return self._side * self._side
+    }
+}
+
+output(Square(3).area())
+```
+
+```
+9
+```
+
+`var s = Shape()` would report `'Shape' is abstract, 'area' has no implementation`.
+
+### Static methods
+
+`static function` belongs to the class rather than the instance, so it is called as `Class.method()` and has no `self`:
+
+```eps
+class Unit {
+    static function name() {
+        return "cm2"
+    }
+}
+
+output(Unit.name())
+```
+
+```
+cm2
+```
+
+Calling a static method on an instance, or an instance method on the class, is an error.
+
+### Encapsulation
+
+A member whose name starts with `_` is private: only methods of the same class or of a subclass may read or write it. From outside it is a `NameError`.
+
+```eps
+class Counter {
+    function init() {
+        self._count = 0
+    }
+
+    function bump() {
+        self._count = self._count + 1
+        return self._count
+    }
+}
+
+var c = Counter()
+output(c.bump())
+```
+
+This prints `1`. Reaching for `c._count` from outside reports `'_count' is private to 'Counter'`. The same rule covers methods, so `_helper()` can only be called from inside the class.
+
+### Printing
+
+A method named `toString` (Chinese `转文本`) decides how an instance prints, in `output` and in `String` alike:
+
+```eps
+class Point {
+    function init(x, y) {
+        self.x = x
+        self.y = y
+    }
+
+    function toString() {
+        return "(" + String(self.x) + ", " + String(self.y) + ")"
+    }
+}
+
+output(Point(1, 2))
+output(String(Point(3, 4)))
+```
+
+```
+(1, 2)
+(3, 4)
+```
+
+Without `toString`, an instance prints as `<Point instance>`.
+
 A few rules:
 
 - Every instance keeps its own fields. Two instances share the method table and nothing else.
 - Calling a class that has no constructor with arguments is a `TypeError`.
 - `==` on two instances compares identity, so two separately built points are never equal.
-- Method names are ordinary identifiers, which means a keyword such as `step` cannot be used.
-- Printing an instance gives `<Point instance>`.
-
-The constructor is found by name: `init` or `初始化`, either one in either dialect.
+- Method names are ordinary identifiers, which means a keyword such as `step`, `super` or `static` cannot be used.
 
 ## Arrays
 
@@ -362,6 +536,7 @@ A subscript returns a one-character String or a String slice. Other types are co
 | `Integer` | `整数` | `Integer(value)` | Parses integer text. `Integer(3.9)` fails. |
 | `Float` | `小数` | `Float(value)` | Parses a decimal number. |
 | `String` | `文本` | `String(value)` | Formats any value as text. |
+| `isinstance` | `属于` | `isinstance(value, Class)` | True when the value is an instance of that class or a subclass of it. |
 | `run` | `运行` | `run("file.eps")` | Runs another file; `.epsc` selects Chinese keywords. |
 
 A file loaded with `run` can read the variables of the caller, but the variables it declares stay inside it.
@@ -389,6 +564,10 @@ Chinese mode accepts English keywords as well, so both can appear in one file. A
 | `return` | `返回` | leave a function with a value |
 | `class` | `类` | declare a class |
 | `self` | `自身` | the instance inside a method |
+| `super` | `父类` | the parent of the class that defines the method |
+| `abstract` | `抽象` | declare a method without an implementation |
+| `static` | `静态` | declare a method on the class, not the instance |
+| `extends` | `继承` | name the parent class |
 
 Punctuation is mapped one to one:
 
@@ -457,7 +636,8 @@ EPScript/
 │   └── exception/         error classes and the traceback renderer
 ├── idle/
 │   ├── __init__.py        editor window, menus, file handling
-│   ├── highlight/         token colouring and bracket pairing
+│   ├── editing/           auto pairs, snippets, comments, bracket match
+│   ├── highlight/         token colouring and bracket colouring
 │   ├── completion/        Ctrl+Space popup
 │   ├── preference/        font and colour dialog
 │   ├── run/               run window, isolated scope, readline
@@ -475,7 +655,7 @@ Everything documented above was run against the current source. What is left is 
 |:--|:--|
 | `and` / `or` | `&` and `|` are lexed, but no parser rule uses them; nest the conditions instead |
 | element assignment | `a[0] = 1` has no syntax; arrays grow with `+` and `append` |
-| inheritance, class-level fields | a class is a flat method table: no `extends`, no shared state on the class itself |
+| inheritance, class-level fields | one parent per class; `static` covers methods, not fields |
 | open-ended subscript | `a[:3]` needs a first index, `a[0:3]` works |
 | command-line runner | `.eps` files run through `run()` or `core.interpret` |
 | test suite | [TestUnits/](TestUnits/) holds two sample programs, not tests |

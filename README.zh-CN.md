@@ -88,6 +88,8 @@ result = EPScript.core.interpret(source, False, path, "<module>")
 | [`10_text.eps`](examples/10_text.eps) | 字符串的下标、切片和重复 |
 | [`11_class.eps`](examples/11_class.eps) | 带构造方法、读写字段的方法的类 |
 | [`12_class.epsc`](examples/12_class.epsc) | 中文方言下的同一个例子 |
+| [`13_oop.eps`](examples/13_oop.eps) | 继承、`super`、抽象方法、静态方法、私有字段和 `toString` |
+| [`14_oop.epsc`](examples/14_oop.epsc) | 中文方言下的同一套 OOP 写法 |
 
 ## IDLE
 
@@ -101,12 +103,16 @@ python -m idle
 
 ![编辑器、补全弹窗和运行窗口](docs/idle.png)
 
-- `F5` 跑整个文件，`Alt+F5` 跑选中部分。运行窗口里输出是蓝色、报错是红色，最后一行是 `Run finished with exit code 0` 或 `-1`
-- `Ctrl+Space` 补全，输入 `.` 或 `。` 会自动弹成员列表。候选包括关键字、内置函数、文件里已有的名字和文件里定义的方法
+- `F5` 跑整个文件，`Alt+F5` 跑选中部分。运行窗口里输出是蓝色、报错是红色，最后一行是 `Run finished with exit code 0` 或 `-1`；跑挂了还会在编辑器里标出报错行并把光标移过去
+- 边打字边补全（两个字就够），输入 `.` 或 `。` 弹成员列表，`Ctrl+Space` 手动唤出。候选包括关键字、内置函数、文件里已有的名字和文件里定义的方法
+- 括号和引号自动成对。再打一次收尾符号是跳过而不是重复插入，`Backspace` 删掉空的一对，选中一段再打开符号会把它包起来
+- 光标在一对括号中间按 `Enter`，直接把块撑开并把光标停在缩进行；空行上打收尾括号会先退一级缩进
+- `Tab` 展开代码片段：`if`、`while`、`for`、`function`、`class`、`var`，以及中文的 `如果`、`重复当`、`循环`、`函数`、`类`、`设置`
+- `Ctrl+/` 给选中行加/去 `#` 注释；光标旁边的括号会和它的配对括号一起高亮
 - `readline` 走运行窗口底部的输入行，程序在等待期间自己的状态不丢
 - `Ctrl+Shift+P` 打开偏好设置：字体、字号，预览用的是真正的高亮器
 - 颜色和默认字体来自 [idle/settings.json](idle/settings.json)，偏好设置写入 [idle/config.json](idle/config.json)，下次启动读的是它
-- 默认字体 JetBrains Mono 12；机器上没有这个字体时依次退回 Consolas、Menlo、Tk 固定字体
+- 默认字体 JetBrains Mono 10，窗口默认竖版 560x700；机器上没有这个字体时依次退回 Consolas、Menlo、Tk 固定字体
 
 ## 注释与书写格式
 
@@ -287,15 +293,183 @@ output(add(2, 3))
 
 `self` / `自身` 在每个方法里都指向当前实例。字段靠赋值产生，没有单独的声明块；读一个从没赋过值的字段会报 `NameError`。返回实例的方法可以接着往下点，`袋。放（1）。放（2）` 是合法的；从数组下标或函数返回值拿到实例也一样，`列表【0】。显示（）`、`造一个（）。显示（）`。
 
+### 构造方法
+
+类里名叫 `init`（中文 `初始化`）的方法就是构造方法，`类名(...)` 时执行。它也跟着继承走：子类没写自己的 `init` 就用父类的，写了就可以用 `super.init(...)` 调父类那份。一个类完全没有构造方法时，调用它不能传参数。
+
+### 继承
+
+```eps
+class Animal {
+    function init(name) {
+        self._name = name
+    }
+
+    function speak() {
+        return "..."
+    }
+
+    function describe() {
+        return self._name + " says " + self.speak()
+    }
+}
+
+class Dog extends Animal {
+    function init(name) {
+        super.init(name)
+    }
+
+    function speak() {
+        return "woof"
+    }
+}
+
+var d = Dog("Rex")
+output(d.describe())
+```
+
+```
+Rex says woof
+```
+
+`extends`（中文 `继承`）后面写父类，中文方言就是 `类 狗 继承 动物`。`super`（中文 `父类`）从**定义这个方法的类**的父类开始找，所以三层继承也能一层一层往上调。
+
+### 多态
+
+`describe` 写在 `Animal` 里，但 `self.speak()` 会走到 `Dog.speak`：方法先在实例自己的类上找，没有再往上找。`isinstance(值, 类)`（中文 `属于`）用来判断一个值是不是某个类或它的某个父类的实例：
+
+```eps
+class Animal {
+    function speak() {
+        return "..."
+    }
+
+    function describe() {
+        return "it says " + self.speak()
+    }
+}
+
+class Dog extends Animal {
+    function speak() {
+        return "woof"
+    }
+}
+
+output(Animal().describe())
+output(Dog().describe())
+output(isinstance(Dog(), Animal))
+```
+
+```
+it says ...
+it says woof
+true
+```
+
+### 抽象
+
+`abstract function`（中文 `抽象 函数`）声明一个只有签名、没有实现的方法。只要类里还有没被实现的抽象方法，它就不能被创建：
+
+```eps
+class Shape {
+    abstract function area() {
+    }
+}
+
+class Square extends Shape {
+    function init(side) {
+        self._side = side
+    }
+
+    function area() {
+        return self._side * self._side
+    }
+}
+
+output(Square(3).area())
+```
+
+```
+9
+```
+
+写 `var s = Shape()` 会报 `'Shape' is abstract, 'area' has no implementation`。
+
+### 静态方法
+
+`static function`（中文 `静态 函数`）属于类而不是实例，用 `类名.方法名()` 调用，方法里没有 `self`：
+
+```eps
+class Unit {
+    static function name() {
+        return "cm2"
+    }
+}
+
+output(Unit.name())
+```
+
+```
+cm2
+```
+
+在实例上调用静态方法、或者在类上调用实例方法，都是报错。
+
+### 封装
+
+名字以 `_` 开头的成员是私有的：只有同一个类或者子类的方法能读写，外面碰它就是 `NameError`。
+
+```eps
+class Counter {
+    function init() {
+        self._count = 0
+    }
+
+    function bump() {
+        self._count = self._count + 1
+        return self._count
+    }
+}
+
+var c = Counter()
+output(c.bump())
+```
+
+这段打印 `1`；从外面直接写 `c._count` 会报 `'_count' is private to 'Counter'`。方法也一样，`_helper()` 只能从类内部调。
+
+### 打印
+
+实例定义了 `toString`（中文 `转文本`）之后，`output` 和 `String` 都用它来决定实例长什么样：
+
+```eps
+class Point {
+    function init(x, y) {
+        self.x = x
+        self.y = y
+    }
+
+    function toString() {
+        return "(" + String(self.x) + ", " + String(self.y) + ")"
+    }
+}
+
+output(Point(1, 2))
+output(String(Point(3, 4)))
+```
+
+```
+(1, 2)
+(3, 4)
+```
+
+没有 `toString` 时，打印实例得到 `<Point instance>`。
+
 几条规则：
 
 - 字段跟着实例走，同一个类的两个实例除了方法表之外不共享东西
 - 没有构造方法却给类传了参数，报 `TypeError`
 - 两个实例用 `==` 比的是不是同一个对象，分别构造的两个点永远不相等
-- 方法名就是普通标识符，所以 `step` 这种关键字不能当方法名
-- 打印实例得到 `<Point instance>`
-
-构造方法按名字找，`init` 和 `初始化` 两种写法在两种方言下都认。
+- 方法名就是普通标识符，所以 `step`、`super`、`static` 这些关键字不能当方法名
 
 ## 数组
 
@@ -360,6 +534,7 @@ total: 123
 | `Integer` | `整数` | `Integer(value)` | 按整数解析，`Integer(3.9)` 会失败 |
 | `Float` | `小数` | `Float(value)` | 按小数解析 |
 | `String` | `文本` | `String(value)` | 把任意值格式化成文本 |
+| `isinstance` | `属于` | `isinstance(value, Class)` | 值是那个类或其子类的实例时为真 |
 | `run` | `运行` | `run("file.eps")` | 运行另一个文件，`.epsc` 会启用中文关键字 |
 
 用 `run` 加载的文件能读到调用方已有的变量，但它自己声明的变量留在文件内部。
@@ -387,6 +562,10 @@ total: 123
 | `return` | `返回` | 带返回值离开函数 |
 | `class` | `类` | 声明类 |
 | `self` | `自身` | 方法里的当前实例 |
+| `super` | `父类` | 定义该方法的类的父类 |
+| `abstract` | `抽象` | 声明一个没有实现的方法 |
+| `static` | `静态` | 声明挂在类上的方法 |
+| `extends` | `继承` | 指定父类 |
 
 标点是一一对应的：
 
@@ -455,7 +634,8 @@ EPScript/
 │   └── exception/         错误类和报错渲染
 ├── idle/
 │   ├── __init__.py        编辑窗口、菜单、文件操作
-│   ├── highlight/         记号着色和括号配对
+│   ├── editing/           自动配对、代码片段、注释切换、括号匹配
+│   ├── highlight/         记号着色和括号配色
 │   ├── completion/        Ctrl+Space 补全弹窗
 │   ├── preference/        字体与颜色设置
 │   ├── run/               运行窗口、独立作用域、readline
@@ -473,7 +653,7 @@ EPScript/
 |:--|:--|
 | `and` / `or` | `&` 和 `|` 能识别，但没有语法规则用到它们；条件只能嵌套 |
 | 元素赋值 | 没有 `a[0] = 1` 这种写法；数组靠 `+` 和 `append` 增长 |
-| 继承、类级字段 | 类只是平铺的方法表，没有 `extends`，类本身也不存共享状态 |
+| 多继承、类级字段 | 每个类只能有一个父类；`static` 只覆盖方法，没有类级字段 |
 | 省略起点 | `a[:3]` 不行，得写成 `a[0:3]` |
 | 命令行入口 | `.eps` 文件要通过 `run()` 或 `core.interpret` 跑 |
 | 测试套件 | [TestUnits/](TestUnits/) 里是两个示例程序，不是测试 |

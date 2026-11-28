@@ -63,13 +63,14 @@ class FunctionCallNode:
 
 
 class ClassDefineNode:
-    def __init__(self, class_name_token, method_nodes):
+    def __init__(self, class_name_token, method_nodes, parent_node=None):
         self.class_name_token = class_name_token
         self.method_nodes = method_nodes
+        self.parent_node = parent_node
 
         self.pos_start = self.class_name_token.pos_start
         if self.method_nodes:
-            self.pos_end = self.method_nodes[len(self.method_nodes) - 1].pos_end
+            self.pos_end = self.method_nodes[len(self.method_nodes) - 1][1].pos_end
         else:
             self.pos_end = self.class_name_token.pos_end
 

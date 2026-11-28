@@ -281,6 +281,14 @@ class Parser:
         class_name = self.current_token
         res.register(self.advance())
 
+        parent_node = None
+        if self.current_token.matches(token.tokens.KEYWORD, token.tokens.KWLIST_EN[20]) or \
+                self.current_token.matches(token.tokens.KEYWORD, token.tokens.KWLIST_ZH[20]):
+            # class Dog extends Animal { ... }
+            res.register(self.advance())
+            parent_node = res.register(self.atom())
+            if res.error: return res
+
         if self.current_token.type != token.tokens.LEFT_FLAG:
             return res.failure(exception.SyntaxErrorForFC(
                 self.current_token.pos_start, self.current_token.pos_end,
@@ -297,6 +305,16 @@ class Parser:
                 res.register(self.advance())
                 break
 
+            modifier = None
+            if self.current_token.matches(token.tokens.KEYWORD, token.tokens.KWLIST_EN[18]) or \
+                    self.current_token.matches(token.tokens.KEYWORD, token.tokens.KWLIST_ZH[18]):
+                modifier = "abstract"
+                res.register(self.advance())
+            elif self.current_token.matches(token.tokens.KEYWORD, token.tokens.KWLIST_EN[19]) or \
+                    self.current_token.matches(token.tokens.KEYWORD, token.tokens.KWLIST_ZH[19]):
+                modifier = "static"
+                res.register(self.advance())
+
             # 类体里只放函数，别的写法在这里就拦掉
             if not (self.current_token.matches(token.tokens.KEYWORD, token.tokens.KWLIST_EN[6]) or
                     self.current_token.matches(token.tokens.KEYWORD, token.tokens.KWLIST_ZH[6])):
@@ -308,9 +326,9 @@ class Parser:
             res.register(self.advance())
             method_node = res.register(self.function_expression())
             if res.error: return res
-            method_nodes.append(method_node)
+            method_nodes.append((modifier, method_node))
 
-        return res.success(nodes.ClassDefineNode(class_name, method_nodes))
+        return res.success(nodes.ClassDefineNode(class_name, method_nodes, parent_node))
 
     def if_expression(self):
         res = ParserResult()
@@ -618,6 +636,11 @@ class Parser:
         elif tok.matches(token.tokens.KEYWORD, token.tokens.KWLIST_EN[16]) or \
                 tok.matches(token.tokens.KEYWORD, token.tokens.KWLIST_ZH[16]):
             # self 也按标识符走，后面的点和下标照样能接
+            return self.identifier(tok, linking_call)
+
+        elif tok.matches(token.tokens.KEYWORD, token.tokens.KWLIST_EN[17]) or \
+                tok.matches(token.tokens.KEYWORD, token.tokens.KWLIST_ZH[17]):
+            # super.method(...) 一样是「名字后面接点」
             return self.identifier(tok, linking_call)
 
         # 语法

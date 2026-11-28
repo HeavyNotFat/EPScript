@@ -236,9 +236,10 @@ class Function(BaseFunction):
     def execute(self, args, parent_symbol):
         return self.execute_method(args, parent_symbol, None)
 
-    def execute_method(self, args, parent_symbol, instance):
+    def execute_method(self, args, parent_symbol, instance, owner_class=None):
         res = RuntimeResult()
         interpreter = Interpreter()
+        interpreter.owner_class = owner_class
         exec_ctx = self.generate_new_context(parent_symbol)
 
         res.register(self.check_and_populate_args(self.arg_names, args, exec_ctx))
@@ -248,6 +249,11 @@ class Function(BaseFunction):
             # 两种关键字写法指向同一个实例，中文方言里就不用混着写 self
             exec_ctx.set("self", instance)
             exec_ctx.set("自身", instance)
+
+            # super 从定义这个方法的类的父类开始找，而不是从实例的类开始
+            proxy = SuperProxy(instance, owner_class.parent if owner_class is not None else None)
+            exec_ctx.set("super", proxy)
+            exec_ctx.set("父类", proxy)
 
         res.register(interpreter.visit(self.body_node, exec_ctx, self.support_chinese, self.father_call))
 
@@ -265,20 +271,65 @@ class Function(BaseFunction):
 
 
 class Class(BaseDataStructure):
-    def __init__(self, name, methods):
+    def __init__(self, name, methods, parent=None, statics=None, abstract_names=None):
         super().__init__(self)
         self.name = name
         self.methods = methods
+        self.statics = statics or {}
+        self.abstract_names = abstract_names or set()
+        self.parent = parent
         self.value = f"<Class {self.name}>"
         self.start_pos = self.end_pos = None
 
+    def find_method(self, name):
+        group = self
+        while group is not None:
+            if name in group.methods:
+                return group, group.methods[name]
+            group = group.parent
+        return None, None
+
+    def find_static(self, name):
+        group = self
+        while group is not None:
+            if name in group.statics:
+                return group, group.statics[name]
+            group = group.parent
+        return None, None
+
+    def missing_abstracts(self):
+        names = set()
+        group = self
+        while group is not None:
+            names |= group.abstract_names
+            group = group.parent
+
+        missing = []
+        for name in sorted(names):
+            owner, function = self.find_method(name)
+            if function is None:
+                owner, function = self.find_static(name)
+            if function is not None and owner is not None and name in owner.abstract_names:
+                missing.append(name)
+        return missing
+
     def execute(self, args, parent_symbol):
         res = RuntimeResult()
+
+        missing = self.missing_abstracts()
+        if missing:
+            return res.failure(exception.TypeErrorForFC(
+                self.start_pos, self.end_pos,
+                f"'{self.name}' is abstract, '{missing[0]}' has no implementation"))
+
         instance = ClassInstance(self)
         instance.set_pos(self.start_pos, self.end_pos)
 
-        # 构造方法按方法名找
-        initializer = self.methods.get("init") or self.methods.get("初始化")
+        # 构造方法按名字找，找不到就沿父类往上找
+        owner_group, initializer = self.find_method("init")
+        if initializer is None:
+            owner_group, initializer = self.find_method("初始化")
+
         if initializer is None:
             if args:
                 return res.failure(exception.TypeErrorForFC(
@@ -286,7 +337,7 @@ class Class(BaseDataStructure):
                     f"Class '{self.name}' takes no args, but {len(args)} were passed"))
             return res.success(instance)
 
-        res.register(initializer.execute_method(args, parent_symbol, instance))
+        res.register(initializer.execute_method(args, parent_symbol, instance, owner_group))
         if res.should_return(): return res
         return res.success(instance)
 
@@ -294,12 +345,30 @@ class Class(BaseDataStructure):
         return True
 
     def copy(self):
-        copy = Class(self.name, self.methods)
-        copy.set_pos(self.start_pos, self.end_pos)
-        return copy
+        # 类是不可变的值，复制会把实例的 group 和符号表里的类变成两个对象，
+        # isinstance 就认不出来了，所以直接返回自己
+        return self
 
     def __repr__(self):
         return f"<Class {self.name}>"
+
+
+class SuperProxy(BaseDataStructure):
+    def __init__(self, instance, group):
+        super().__init__(self)
+        self.instance = instance
+        self.group = group
+        self.value = f"<super of {instance.group.name}>"
+        self.start_pos = self.end_pos = None
+
+    def is_true(self):
+        return True
+
+    def copy(self):
+        return SuperProxy(self.instance, self.group)
+
+    def __repr__(self):
+        return f"<super of {self.instance.group.name}>"
 
 
 class ClassInstance(BaseDataStructure):
@@ -335,6 +404,20 @@ class ClassInstance(BaseDataStructure):
         return f"<{self.group.name} instance>"
 
 
+def stringify(value, parent_symbol):
+    # 实例定义了 toString 就让它决定自己的文本形式
+    if isinstance(value, ClassInstance):
+        owner, method = value.group.find_method("toString")
+        if method is None:
+            owner, method = value.group.find_method("转文本")
+        if method is not None:
+            outcome = method.execute_method([], parent_symbol, value, owner)
+            if outcome.should_return():
+                return None, outcome
+            return str(outcome.value), None
+    return str(value), None
+
+
 class BuiltinFunction(BaseFunction):
     def __init__(self, name):
         super().__init__(name)
@@ -358,11 +441,15 @@ class BuiltinFunction(BaseFunction):
         raise Exception(f'No execute_{self.name} method defined')
 
     def execute_output(self, symbol):
-        if isinstance(symbol.get('content'), BaseNullCallBackButValue):
+        content = symbol.get('content')
+        if isinstance(content, BaseNullCallBackButValue):
             return RuntimeResult().success(BaseNullCallBackButValue(Boolean(None)))
-        else:
-            # 走 repr，Boolean 才会打印成 true/false 而不是内部的 1/0
-            print(str(symbol.get('content')))
+
+        text, failure = stringify(content, symbol)
+        if failure is not None:
+            return failure
+        # 走 repr，Boolean 才会打印成 true/false 而不是内部的 1/0
+        print(text)
         return RuntimeResult().success(BaseNullCallBackButValue(Boolean(None)))
     execute_output.arg_names = ['content']
 
@@ -424,12 +511,45 @@ class BuiltinFunction(BaseFunction):
     execute_Integer_cnkeyword.arg_names = ['value']
 
     def execute_String(self, symbol):
-        return RuntimeResult().success(String(str(symbol.get('value'))))
+        text, failure = stringify(symbol.get('value'), symbol)
+        if failure is not None:
+            return failure
+        return RuntimeResult().success(String(text))
     execute_String.arg_names = ['value']
 
     def execute_String_cnkeyword(self, symbol):
         return self.execute_String(symbol)
     execute_String_cnkeyword.arg_names = ['value']
+
+    def execute_isinstance(self, symbol):
+        value = symbol.get('value')
+        group = symbol.get('class')
+        if not isinstance(group, Class):
+            return RuntimeResult().failure(exception.TypeErrorForFC(
+                self.start_pos, self.end_pos,
+                f"The argument 'class' must be 'Class', not '{type(group).__name__}'"))
+
+        found = False
+        if isinstance(value, ClassInstance):
+            current = value.group
+            while current is not None:
+                if current is group:
+                    found = True
+                    break
+                current = current.parent
+        elif isinstance(value, Class):
+            current = value.parent
+            while current is not None:
+                if current is group:
+                    found = True
+                    break
+                current = current.parent
+        return RuntimeResult().success(Boolean(found))
+    execute_isinstance.arg_names = ['value', 'class']
+
+    def execute_isinstance_cnkeyword(self, symbol):
+        return self.execute_isinstance(symbol)
+    execute_isinstance_cnkeyword.arg_names = ['value', 'class']
 
     def execute_Float(self, symbol):
         try:
@@ -877,6 +997,8 @@ class Float(BaseDataStructure):
 
 
 class Interpreter:
+    owner_class = None
+
     def visit(self, node, symbol: SymbolTable, support_chinese: bool, father_call: BaseDataStructure | None):
         method = getattr(self, f"visit_{type(node).__name__}", self.no_visit_node)
         try:
@@ -895,6 +1017,24 @@ class Interpreter:
 
     def no_visit_node(self, node, *_):
         raise Exception(f"No visit_{type(node).__name__} method include in Interpreter")
+
+    def can_touch_private(self, instance):
+        # 下划线开头的成员只给同一条继承链上的类用
+        if self.owner_class is None:
+            return False
+
+        group = instance.group
+        while group is not None:
+            if group is self.owner_class:
+                return True
+            group = group.parent
+
+        group = self.owner_class
+        while group is not None:
+            if group is instance.group:
+                return True
+            group = group.parent
+        return False
 
     # 语法
     def visit_VarAssignNode(self, node, symbol, support_chinese, father_call):
@@ -959,21 +1099,40 @@ class Interpreter:
 
         return res.success(func_value)
 
-    @staticmethod
-    def visit_ClassDefineNode(node, symbol, support_chinese, father_call):
+    def visit_ClassDefineNode(self, node, symbol, support_chinese, father_call):
         res = RuntimeResult()
 
+        parent = None
+        if node.parent_node is not None:
+            parent_value = res.register(self.visit(node.parent_node, symbol, support_chinese, father_call))
+            if res.should_return(): return res
+            if not isinstance(parent_value, Class):
+                return res.failure(exception.TypeErrorForFC(
+                    node.parent_node.pos_start, node.parent_node.pos_end,
+                    f"Can not inherit from '{type(parent_value).__name__}'"))
+            parent = parent_value
+
         methods = {}
-        for method_node in node.method_nodes:
+        statics = {}
+        abstract_names = set()
+        for modifier, method_node in node.method_nodes:
             method_name = method_node.var_name_token.value
-            methods[method_name] = Function(
+            function = Function(
                 method_name, method_node.body_node,
                 [arg_name.value for arg_name in method_node.arg_name_tokens],
                 support_chinese, father_call
             ).set_pos(method_node.pos_start, method_node.pos_end)
 
+            if modifier == "static":
+                statics[method_name] = function
+            else:
+                methods[method_name] = function
+                if modifier == "abstract":
+                    abstract_names.add(method_name)
+
         class_name = node.class_name_token.value
-        class_value = Class(class_name, methods).set_pos(node.pos_start, node.pos_end)
+        class_value = Class(class_name, methods, parent, statics, abstract_names
+                            ).set_pos(node.pos_start, node.pos_end)
         symbol.set(class_name, class_value)
 
         return res.success(class_value)
@@ -988,12 +1147,18 @@ class Interpreter:
                 node.pos_start, node.pos_end,
                 f"Can not set attribute on '{type(owner).__name__}'"))
 
+        attribute_name = node.attribute_name_token.value
+        if attribute_name.startswith("_") and not self.can_touch_private(owner):
+            return res.failure(exception.NameErrorForFC(
+                node.pos_start, node.pos_end,
+                f"'{attribute_name}' is private to '{owner.group.name}'"))
+
         evaluated_value = res.register(self.visit(node.value_node, symbol, support_chinese, father_call))
         if isinstance(evaluated_value, BaseNullCallBackButValue):
             evaluated_value = evaluated_value.copy_value
         if res.should_return(): return res
 
-        owner.fields[node.attribute_name_token.value] = evaluated_value
+        owner.fields[attribute_name] = evaluated_value
         return res.success(BaseNullCallBackButValue(evaluated_value))
 
     def call_value_method(self, owner, call_node, symbol, support_chinese):
@@ -1006,13 +1171,44 @@ class Interpreter:
             if res.should_return(): return res
 
         if isinstance(owner, ClassInstance):
-            method = owner.group.methods.get(method_name)
+            owner_group, method = owner.group.find_method(method_name)
             if method is None:
                 return res.failure(exception.NameErrorForFC(
                     call_node.node_to_call.pos_start, call_node.node_to_call.pos_end,
                     f"Method '{method_name}' is not defined in '{owner.group.name}'"))
 
-            return_value = res.register(method.execute_method(args, symbol, owner))
+            if method_name.startswith("_") and not self.can_touch_private(owner):
+                return res.failure(exception.NameErrorForFC(
+                    call_node.node_to_call.pos_start, call_node.node_to_call.pos_end,
+                    f"Method '{method_name}' is private to '{owner.group.name}'"))
+
+            return_value = res.register(method.execute_method(args, symbol, owner, owner_group))
+            if res.should_return(): return res
+            return res.success(return_value)
+
+        if isinstance(owner, Class):
+            owner_group, static = owner.find_static(method_name)
+            if static is None:
+                if owner.find_method(method_name)[1] is not None:
+                    return res.failure(exception.TypeErrorForFC(
+                        call_node.node_to_call.pos_start, call_node.node_to_call.pos_end,
+                        f"'{method_name}' is an instance method of '{owner.name}', call it on an instance"))
+                return res.failure(exception.NameErrorForFC(
+                    call_node.node_to_call.pos_start, call_node.node_to_call.pos_end,
+                    f"Static method '{method_name}' is not defined in '{owner.name}'"))
+
+            return_value = res.register(static.execute_method(args, symbol, None))
+            if res.should_return(): return res
+            return res.success(return_value)
+
+        if isinstance(owner, SuperProxy):
+            owner_group, method = owner.group.find_method(method_name) if owner.group is not None else (None, None)
+            if method is None:
+                return res.failure(exception.NameErrorForFC(
+                    call_node.node_to_call.pos_start, call_node.node_to_call.pos_end,
+                    f"Method '{method_name}' is not defined in the parent of '{owner.instance.group.name}'"))
+
+            return_value = res.register(method.execute_method(args, symbol, owner.instance, owner_group))
             if res.should_return(): return res
             return res.success(return_value)
 
@@ -1048,6 +1244,11 @@ class Interpreter:
                     return res.failure(exception.NameErrorForFC(
                         child_node.pos_start, child_node.pos_end,
                         f"'{field_name}' is not defined in '{owner.group.name}'"))
+
+                if field_name.startswith("_") and not self.can_touch_private(owner):
+                    return res.failure(exception.NameErrorForFC(
+                        child_node.pos_start, child_node.pos_end,
+                        f"'{field_name}' is private to '{owner.group.name}'"))
 
                 owner = owner.fields[field_name]
                 continue
@@ -1296,6 +1497,8 @@ BuiltinFunction.Float = BuiltinFunction("Float")
 BuiltinFunction.Float_cnkeyword = BuiltinFunction("Float_cnkeyword")
 BuiltinFunction.String = BuiltinFunction("String")
 BuiltinFunction.String_cnkeyword = BuiltinFunction("String_cnkeyword")
+BuiltinFunction.isinstance = BuiltinFunction("isinstance")
+BuiltinFunction.isinstance_cnkeyword = BuiltinFunction("isinstance_cnkeyword")
 
 SymbolTable_ = SymbolTable()
 SymbolTable_.set("output", BuiltinFunction.output)
@@ -1310,6 +1513,8 @@ SymbolTable_.set("Float", BuiltinFunction.Float)
 SymbolTable_.set("小数", BuiltinFunction.Float_cnkeyword)
 SymbolTable_.set("String", BuiltinFunction.String)
 SymbolTable_.set("文本", BuiltinFunction.String_cnkeyword)
+SymbolTable_.set("isinstance", BuiltinFunction.isinstance)
+SymbolTable_.set("属于", BuiltinFunction.isinstance_cnkeyword)
 
 
 def run(syntax_: str, support_chinese_keyword: bool,

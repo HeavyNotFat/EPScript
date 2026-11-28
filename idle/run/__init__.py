@@ -14,8 +14,7 @@ from core import exception, interpreter
 ANSI_PATTERN = re.compile(r"\x1b\[[0-9;]*m")
 BASELINE = dict(interpreter.SymbolTable_.symbol_table)
 
-WINDOW_WIDTH = 560
-WINDOW_HEIGHT = 620
+WINDOW_HEIGHT = 700
 
 
 class IdleCall(interpreter.BaseFunction):
@@ -101,9 +100,11 @@ class RunUI(tk.Toplevel):
         size = father.settings["view"]["font"]["size"]
         self.title("Run - EPScript IDLE")
 
+        # 跟着编辑窗口的宽度走，两边看起来才像一对
+        width = max(360, int(ox))
         screen_width = self.winfo_screenwidth()
-        position_x = x + ox if x + ox + WINDOW_WIDTH <= screen_width else max(0, x - WINDOW_WIDTH)
-        self.geometry(f"{WINDOW_WIDTH}x{WINDOW_HEIGHT}+{position_x}+{y}")
+        position_x = x + ox if x + ox + width <= screen_width else max(0, x - width)
+        self.geometry(f"{width}x{WINDOW_HEIGHT}+{position_x}+{y}")
 
         self.yscroll_bar = tk.Scrollbar(self, orient=tk.VERTICAL)
         self.content_bar = tk.Text(
@@ -181,6 +182,12 @@ class RunUI(tk.Toplevel):
         if error is not None:
             self._write("\n" + error, "error")
             code = -1
+            match = re.search(r"line (\d+)", error)
+            if match:
+                try:
+                    self.father.mark_error_line(int(match.group(1)))
+                except (AttributeError, tk.TclError):
+                    pass
         else:
             if out:
                 self._write(out + "\n", "output")

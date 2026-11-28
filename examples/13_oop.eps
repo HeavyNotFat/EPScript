@@ -1,0 +1,51 @@
+class Shape {
+    function init(name) {
+        self._name = name
+    }
+
+    abstract function area() {
+    }
+
+    static function unit() {
+        return "cm2"
+    }
+
+    function toString() {
+        return self._name + " (" + String(self.area()) + ")"
+    }
+}
+
+class Square extends Shape {
+    function init(side) {
+        super.init("square")
+        self._side = side
+    }
+
+    function area() {
+        return self._side * self._side
+    }
+}
+
+class Circle extends Shape {
+    function init(radius) {
+        super.init("circle")
+        self._radius = radius
+    }
+
+    function area() {
+        return 3 * self._radius * self._radius
+    }
+}
+
+var shapes = []
+shapes = shapes + Square(2)
+shapes = shapes + Circle(1)
+
+for i from 0 to 1 {
+    output(shapes[i])
+}
+
+output(isinstance(shapes[0], Square))
+output(isinstance(shapes[1], Square))
+output(isinstance(shapes[0], Shape))
+output(Shape.unit())

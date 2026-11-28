@@ -20,8 +20,7 @@ class CompletionPopup:
         return self.window is not None
 
     def open(self, members=False):
-        text = self.idle.content_bar
-        start, prefix = self.word_before_cursor()
+        start, prefix = self.idle.word_before_cursor()
 
         candidates = self._member_candidates() if members else self._word_candidates()
         candidates = [item for item in candidates
@@ -119,20 +118,11 @@ class CompletionPopup:
         self.candidates = []
         self.word_start = None
 
-    def word_before_cursor(self):
-        text = self.idle.content_bar
-        index = text.index(tk.INSERT)
-        prefix = ""
-        while True:
-            previous = text.index(f"{index} -1c")
-            if previous == index:
-                break
-            char = text.get(previous, index)
-            if not re.match(r"\w", char):
-                break
-            prefix = char + prefix
-            index = previous
-        return index, prefix
+    def has_candidates(self, prefix):
+        for item in self._word_candidates():
+            if item.lower().startswith(prefix.lower()) and item != prefix:
+                return True
+        return False
 
     def _word_candidates(self):
         words = set(self.idle.syntaxes) | set(self.idle.builtin)

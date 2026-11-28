@@ -13,7 +13,8 @@ def interpret(syntax: str, support_chinese_keyword: bool, quote_file: str, quote
             else: return str(interpreted.value)
         result = []
         for value in interpreted.value:
-            if isinstance(value, interpreter.BaseNullCallBackButValue):
+            # 函数和类本身的返回值只是定义，没必要回显
+            if isinstance(value, (interpreter.BaseNullCallBackButValue, interpreter.BaseFunction, interpreter.Class)):
                 continue
             else:
                 result.append(str(value))
