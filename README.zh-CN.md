@@ -4,7 +4,7 @@
 
 EPScript 是用纯 Python 实现的小型脚本语言，分为三段：手写的词法分析、递归下降的语法分析，以及遍历 AST 的求值器。整条流水线都在 `core/` 下，只用到标准库，所以不用安装，也没有依赖要管。
 
-语法刻意保持在基础范围内：值、算术、逻辑运算、`if`、`for`、`while`、函数、类、数组、字符串、跨文件导入与内置库、指针与内存，再加七个内置函数。比较特别的一点是，每个关键字和每种括号除了 ASCII 写法之外还有一个中文写法，两种写法共用同一套语法分析。用中文方言写的文件以 `.epsc` 结尾，用 ASCII 方言的以 `.eps` 结尾。`core/libs` 里放着随解释器发布的库，Python 写的库通过 `core/bridge` 兼容层接进来。
+语法刻意保持在基础范围内：值、算术、逻辑运算、`if`、`for`、`while`、函数、类、数组、字典、字符串、跨文件导入与内置库、指针与内存，再加七个内置函数。比较特别的一点是，每个关键字和每种括号除了 ASCII 写法之外还有一个中文写法，两种写法共用同一套语法分析。用中文方言写的文件以 `.epsc` 结尾，用 ASCII 方言的以 `.eps` 结尾。`core/libs` 里放着随解释器发布的库，Python 写的库通过 `core/bridge` 兼容层接进来。
 
 ```eps
 function fib(n) {
@@ -97,6 +97,7 @@ result = EPScript.core.interpret(source, False, path, "<module>")
 | [`19_logic.eps`](examples/19_logic.eps) | `and` / `or` / `not` 组合条件，包括函数里的短路判断 |
 | [`20_pointer.eps`](examples/20_pointer.eps) | `@` / `$` 和 `memory()`，读写变量和内存格 |
 | [`21_linked_list.eps`](examples/21_linked_list.eps) | 用 `memory(2)` 做节点、指针做 next 的链表 |
+| [`22_dict.eps`](examples/22_dict.eps) | 字典的字面量、读写、方法和类字段里的字典 |
 | [`mathlib.eps`](examples/mathlib.eps) | 上面两个例子导入的模块 |
 
 ## IDLE
@@ -149,6 +150,7 @@ var a = 1; var b = 2; output(a + b)
 | Boolean | `true`、`false` | 打印成 `true` 和 `false` |
 | Null | `null` | 一条不产生值的语句也会得到它 |
 | Array | `[1, "two", [3]]`、`[]` | 元素类型可以混在一起 |
+| Dict | `{"a": 1}`、`{}` | 键必须是 String，保留插入顺序 |
 
 ## 变量
 
@@ -531,6 +533,43 @@ output(squares)
 
 一个下标取元素，两个或三个下标取切片，负索引从末尾数起。越界会报 `ValueError`。打印时元素之间用逗号隔开，字符串不带引号，所以 `[1, 2, "x"]` 显示成 `[1, 2, x]`。
 
+## 字典
+
+字典用花括号写，键必须是字符串，插入顺序会保留：
+
+```eps
+var user = {
+    "name": "Ada",
+    "age": 36
+}
+
+output(user["name"])      # Ada
+user["age"] = 37
+user["lang"] = "EPScript"
+output(user)              # {"name": Ada, "age": 37, "lang": EPScript}
+```
+
+- `{}` 是空字典，`d[key]` 读，`d[key] = value` 写；键不存在就新增
+- 读不存在的键报 `NameError`，键不是 String 报 `TypeError`
+- 字典不能切片，`d["a":"b"]` 报 `TypeError`
+- `==` / `!=` 会逐键比较值
+- 打印成 `{"a": 1, "b": 2}`，键带引号，值按 `output` 的规则
+
+方法（英文 / 中文）：
+
+| 调用 | 作用 |
+|:--|:--|
+| `d.set(key, value)` / `d.设置(key, value)` | 写入，等价于 `d[key] = value` |
+| `d.get(key)` / `d.get(key, default)` / `d.取(...)` | 取，缺失返回 `null` 或默认值 |
+| `d.has(key)` / `d.有(key)` | 是否存在，返回 Boolean |
+| `d.remove(key)` / `d.删除(key)` | 删除并返回旧值，缺失返回 `null` |
+| `d.keys()` / `d.键()` | 键的数组，按插入顺序 |
+| `d.values()` / `d.值()` | 值的数组 |
+| `d.length()` / `d.长度()` | 键的个数 |
+| `d.clear()` / `d.清空()` | 清空 |
+
+示例是 [`22_dict.eps`](examples/22_dict.eps)。
+
 ## 字符串
 
 字符串是不可变的，可以用 `+` 拼接、用 `*` 重复、用 `==` / `!=` 比较，下标规则和数组一样：
@@ -807,10 +846,10 @@ EPScript/
 
 | 缺什么 | 说明 |
 |:--|:--|
-| 元素赋值 | 没有 `a[0] = 1` 这种写法；数组靠 `+` 和 `append` 增长 |
+| 元素赋值 | 只有字典有 `d[key] = value`；数组元素赋值还没有，数组靠 `+` 和 `append` 增长 |
 | 多继承、类级字段 | 每个类只能有一个父类；`static` 只覆盖方法，没有类级字段 |
 | 包与模块对象 | `from` 只从单个文件里取名字，没有包目录，也没有能点成员的模块对象 |
-| Python 容器与自定义对象 | 对象会包成 `PythonObject`，属性和方法能用；dict 的下标、属性赋值还没有对应写法 |
+| Python 容器与自定义对象 | Python 的 dict 会包成 `PythonObject`，只能点属性/方法，不能下标；语言自己的字典是另一套 |
 | 指针 | 只能取变量地址和 `memory()` 的格子；数组元素、字段、函数返回值的地址还不行 |
 | 省略起点 | `a[:3]` 不行，得写成 `a[0:3]` |
 | 命令行入口 | `.eps` 文件要通过 `run()` 或 `core.interpret` 跑 |

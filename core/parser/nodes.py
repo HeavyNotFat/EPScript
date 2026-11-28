@@ -78,6 +78,36 @@ class PointerAssignNode:
         self.pos_end = self.value_node.pos_end
 
 
+class DictNode:
+    __slots__ = ("pairs", "pos_start", "pos_end")
+
+    def __init__(self, pairs, pos_start, pos_end):
+        self.pairs = pairs
+        self.pos_start = pos_start
+        self.pos_end = pos_end
+
+
+class IndexNode:
+    __slots__ = ("index_nodes", "pos_start", "pos_end")
+
+    def __init__(self, index_nodes, pos_start, pos_end):
+        self.index_nodes = index_nodes
+        self.pos_start = pos_start
+        self.pos_end = pos_end
+
+
+class SubscriptAssignNode:
+    __slots__ = ("target_node", "index_nodes", "value_node", "pos_start", "pos_end")
+
+    def __init__(self, target_node, index_nodes, value_node):
+        self.target_node = target_node
+        self.index_nodes = index_nodes
+        self.value_node = value_node
+
+        self.pos_start = self.target_node.pos_start
+        self.pos_end = self.value_node.pos_end
+
+
 class IfNode:
     __slots__ = ("cases", "else_case", "pos_start", "pos_end")
 

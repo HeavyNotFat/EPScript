@@ -505,33 +505,43 @@ class Parser:
 
         return res.success(nodes.ArrayNode(elements, pos_start, pos_end))
 
+    def parse_indices(self):
+        res = ParserResult()
+        pos_start = self.current_token.pos_start.copy()
+        res.register(self.advance())
+
+        index = []
+        while self.current_token.type != token.tokens.RIGHT_BRACKET:
+            current_index = res.register(self.condition())
+            if res.error: return res
+            index.append(current_index)
+            if self.current_token.type == token.tokens.RIGHT_BRACKET:
+                break
+            elif self.current_token.type == token.tokens.EOF:
+                return res.failure(exception.SyntaxErrorForFC(
+                    self.current_token.pos_start, self.current_token.pos_end,
+                    "List expression is not closed, did you forget ']'?"
+                ))
+
+            res.register(self.advance())
+
+        if not index:
+            return res.failure(exception.SyntaxErrorForFC(
+                self.current_token.pos_start, self.current_token.pos_end,
+                "Expected any index, but other"
+            ))
+
+        pos_end = self.current_token.pos_start.copy()
+        res.register(self.advance())
+        return res.success((index, pos_start, pos_end))
+
     def subscript(self, node):
         res = ParserResult()
 
         while self.current_token.type == token.tokens.LEFT_BRACKET:
-            res.register(self.advance())
-            index = []
-
-            while self.current_token.type != token.tokens.RIGHT_BRACKET:
-                current_index = res.register(self.condition())
-                if res.error: return res
-                index.append(current_index)
-                if self.current_token.type == token.tokens.RIGHT_BRACKET:
-                    break
-                elif self.current_token.type == token.tokens.EOF:
-                    return res.failure(exception.SyntaxErrorForFC(
-                        self.current_token.pos_start, self.current_token.pos_end,
-                        "List expression is not closed, did you forget ']'?"
-                    ))
-
-                res.register(self.advance())
-
-            if not index:
-                return res.failure(exception.SyntaxErrorForFC(
-                    self.current_token.pos_start, self.current_token.pos_end,
-                    "Expected any index, but other"
-                ))
-            res.register(self.advance())
+            parsed = res.register(self.parse_indices())
+            if res.error: return res
+            index, _, _ = parsed
             node = nodes.SubBlockNode(node, *index)
 
         return res.success(node)
@@ -540,28 +550,92 @@ class Parser:
         res = ParserResult()
         res.register(self.advance())
 
-        atom = []
+        children = []
         while self.current_token.type == token.tokens.VARIABLE:
-            atom.append(res.register(self.atom(False)))
+            children.append(res.register(self.atom(False)))
             if res.error: return res
+
+            while self.current_token.type == token.tokens.LEFT_BRACKET:
+                parsed = res.register(self.parse_indices())
+                if res.error: return res
+                index, pos_start, pos_end = parsed
+                children.append(nodes.IndexNode(index, pos_start, pos_end))
 
             # atom 已经把标识符吃掉了，只有后面还跟着点才继续往下链
             if self.current_token.type != token.tokens.DOT:
                 break
             res.register(self.advance())
 
+        if not children:
+            return res.failure(exception.SyntaxErrorForFC(
+                self.current_token.pos_start, self.current_token.pos_end,
+                "Expected attribute name"
+            ))
+
         if self.current_token.type == token.tokens.COPY:
-            if len(atom) != 1 or not isinstance(atom[0], nodes.VarAccessNode):
+            last = children[len(children) - 1]
+            subscript_assignable = isinstance(last, nodes.IndexNode) and len(last.index_nodes) == 1
+            if not subscript_assignable:
+                if len(children) != 1 or not isinstance(children[0], nodes.VarAccessNode):
+                    return res.failure(exception.SyntaxErrorForFC(
+                        self.current_token.pos_start, self.current_token.pos_end,
+                        "Expected a single attribute before '='"
+                    ))
+                res.register(self.advance())
+                expr = res.register(self.condition())
+                if res.error: return res
+                return res.success(nodes.AttributeAssignNode(node, children[0].var_name_token, expr))
+
+        return res.success(nodes.ClassCallNode(node, children))
+
+    def dict_expression(self):
+        res = ParserResult()
+        pos_start = self.current_token.pos_start.copy()
+        res.register(self.advance())
+
+        pairs = []
+        while True:
+            while self.current_token.type == token.tokens.NEWLINE:
+                res.register(self.advance())
+
+            if self.current_token.type == token.tokens.RIGHT_FLAG:
+                break
+
+            key = res.register(self.condition())
+            if res.error: return res
+
+            if self.current_token.type != token.tokens.ONION:
                 return res.failure(exception.SyntaxErrorForFC(
                     self.current_token.pos_start, self.current_token.pos_end,
-                    "Expected a single attribute before '='"
+                    "Expected ':'"
                 ))
             res.register(self.advance())
-            expr = res.register(self.condition())
-            if res.error: return res
-            return res.success(nodes.AttributeAssignNode(node, atom[0].var_name_token, expr))
 
-        return res.success(nodes.ClassCallNode(node, atom))
+            value = res.register(self.condition())
+            if res.error: return res
+            pairs.append((key, value))
+
+            if self.current_token.type == token.tokens.COMMA:
+                res.register(self.advance())
+                continue
+            if self.current_token.type == token.tokens.NEWLINE:
+                continue
+            if self.current_token.type != token.tokens.RIGHT_FLAG:
+                return res.failure(exception.SyntaxErrorForFC(
+                    self.current_token.pos_start, self.current_token.pos_end,
+                    "Expected ',' or '}'"
+                ))
+            break
+
+        if self.current_token.type != token.tokens.RIGHT_FLAG:
+            return res.failure(exception.SyntaxErrorForFC(
+                self.current_token.pos_start, self.current_token.pos_end,
+                "Dictionary is not closed, did you forget '}'?"
+            ))
+
+        pos_end = self.current_token.pos_start.copy()
+        res.register(self.advance())
+        return res.success(nodes.DictNode(pairs, pos_start, pos_end))
 
     def postfix(self, node):
         res = ParserResult()
@@ -601,10 +675,13 @@ class Parser:
             res.register(self.advance())
 
             node = nodes.FunctionCallNode(nodes.VarAccessNode(tok), arg_values)
+            if self.current_token.type == token.tokens.LEFT_BRACKET and linking_call:
+                node = res.register(self.subscript(node))
+                if res.error: return res
             if self.current_token.type == token.tokens.DOT and linking_call:
                 return self.member_access(node)
             return res.success(node)
-        elif self.current_token.type == token.tokens.LEFT_BRACKET:
+        elif self.current_token.type == token.tokens.LEFT_BRACKET and linking_call:
             node = res.register(self.subscript(nodes.VarAccessNode(tok)))
             if res.error: return res
             if self.current_token.type == token.tokens.DOT and linking_call:
@@ -739,6 +816,11 @@ class Parser:
         elif tok.type == token.tokens.STRING:
             res.register(self.advance())
             return self.subscript(nodes.StringNode(tok))
+
+        elif tok.type == token.tokens.LEFT_FLAG:
+            dict_expression = res.register(self.dict_expression())
+            if res.error: return res
+            return res.success(dict_expression)
 
         # 括号展开
         elif tok.type == token.tokens.LEFT_PARENT:
@@ -954,6 +1036,24 @@ class Parser:
             value_node = res.register(self.condition())
             if res.error: return res
             return res.success(nodes.PointerAssignNode(expr.pointer_node, value_node))
+
+        if self.current_token.type == token.tokens.COPY:
+            if isinstance(expr, nodes.SubBlockNode) and expr.to_index_token is None and \
+                    expr.step_token_token is None:
+                res.register(self.advance())
+                value_node = res.register(self.condition())
+                if res.error: return res
+                return res.success(nodes.SubscriptAssignNode(
+                    expr.element_nodes, [expr.from_index_token], value_node))
+
+            if isinstance(expr, nodes.ClassCallNode) and len(expr.child_nodes) >= 2:
+                last = expr.child_nodes[len(expr.child_nodes) - 1]
+                if isinstance(last, nodes.IndexNode) and len(last.index_nodes) == 1:
+                    target_node = nodes.ClassCallNode(expr.father_token_call, expr.child_nodes[:-1])
+                    res.register(self.advance())
+                    value_node = res.register(self.condition())
+                    if res.error: return res
+                    return res.success(nodes.SubscriptAssignNode(target_node, last.index_nodes, value_node))
 
         return res.success(expr)
 

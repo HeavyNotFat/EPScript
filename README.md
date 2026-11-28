@@ -4,7 +4,7 @@
 
 EPScript is a small scripting language implemented in pure Python: a hand-written lexer, a recursive-descent parser, and an evaluator that walks the resulting AST. The pipeline lives in `core/` and imports nothing outside the standard library, so there is no install step and no dependency to manage.
 
-The feature set stays close to the basics: values, arithmetic, logic, `if`, `for`, `while`, functions, classes, arrays, strings, cross-file imports, built-in libraries, pointers and memory, and seven built-in functions. The one unusual trait is that every keyword and every bracket has a Chinese spelling next to the ASCII one, and both spellings go through the same parser. Files written the Chinese way use the `.epsc` extension, the ASCII dialect uses `.eps`. The libraries shipped with the interpreter live in `core/libs`; the ones written in Python come in through the `core/bridge` compatibility layer.
+The feature set stays close to the basics: values, arithmetic, logic, `if`, `for`, `while`, functions, classes, arrays, dictionaries, strings, cross-file imports, built-in libraries, pointers and memory, and seven built-in functions. The one unusual trait is that every keyword and every bracket has a Chinese spelling next to the ASCII one, and both spellings go through the same parser. Files written the Chinese way use the `.epsc` extension, the ASCII dialect uses `.eps`. The libraries shipped with the interpreter live in `core/libs`; the ones written in Python come in through the `core/bridge` compatibility layer.
 
 
 ```eps
@@ -98,6 +98,7 @@ Each file in `examples/` can be loaded with `run("examples/<file>")`.
 | [`19_logic.eps`](examples/19_logic.eps) | `and` / `or` / `not` combining conditions, including short-circuit checks in a function |
 | [`20_pointer.eps`](examples/20_pointer.eps) | `@` / `$` and `memory()` reading and writing variables and memory cells |
 | [`21_linked_list.eps`](examples/21_linked_list.eps) | a linked list whose nodes are `memory(2)` blocks and whose `next` is a pointer |
+| [`22_dict.eps`](examples/22_dict.eps) | dictionary literals, reads and writes, methods, and a dictionary in a class field |
 | [`mathlib.eps`](examples/mathlib.eps) | the module the two import examples above import |
 
 ## IDLE
@@ -150,6 +151,7 @@ Indentation does not matter. Braces define blocks, and a block may hold a single
 | Boolean | `true`, `false` | Printed as `true` and `false`. |
 | Null | `null` | Also the value of a statement that produces nothing. |
 | Array | `[1, "two", [3]]`, `[]` | Elements may mix types. |
+| Dict | `{"a": 1}`, `{}` | Keys must be Strings; insertion order is kept. |
 
 ## Variables
 
@@ -533,6 +535,43 @@ output(squares)
 
 One index returns an element, two or three return a slice, and a negative index counts from the end. An index outside the array reports `ValueError`. When printed, elements are separated by commas and strings lose their quotes, so `[1, 2, "x"]` comes out as `[1, 2, x]`.
 
+## Dictionaries
+
+A dictionary is written with braces; keys must be strings and insertion order is kept:
+
+```eps
+var user = {
+    "name": "Ada",
+    "age": 36
+}
+
+output(user["name"])      # Ada
+user["age"] = 37
+user["lang"] = "EPScript"
+output(user)              # {"name": Ada, "age": 37, "lang": EPScript}
+```
+
+- `{}` is the empty dictionary; `d[key]` reads and `d[key] = value` writes, adding the key when it is missing
+- reading a missing key raises `NameError`; a key that is not a String raises `TypeError`
+- dictionaries cannot be sliced, `d["a":"b"]` raises `TypeError`
+- `==` / `!=` compare the entries
+- printing produces `{"a": 1, "b": 2}`: keys keep their quotes, values follow the `output` rules
+
+Methods (English / Chinese):
+
+| Call | What it does |
+|:--|:--|
+| `d.set(key, value)` / `d.设置(key, value)` | write, same as `d[key] = value` |
+| `d.get(key)` / `d.get(key, default)` / `d.取(...)` | read; a missing key gives `null` or the default |
+| `d.has(key)` / `d.有(key)` | whether the key exists, as a Boolean |
+| `d.remove(key)` / `d.删除(key)` | remove and return the old value, `null` when missing |
+| `d.keys()` / `d.键()` | an array of keys in insertion order |
+| `d.values()` / `d.值()` | an array of values |
+| `d.length()` / `d.长度()` | number of keys |
+| `d.clear()` / `d.清空()` | remove everything |
+
+The example is [`22_dict.eps`](examples/22_dict.eps).
+
 ## Strings
 
 Strings are immutable. They concatenate with `+`, repeat with `*`, compare with `==` / `!=`, and take the same subscripts as arrays:
@@ -809,10 +848,10 @@ Everything documented above was run against the current source. What is left is 
 
 | Missing | Notes |
 |:--|:--|
-| element assignment | `a[0] = 1` has no syntax; arrays grow with `+` and `append` |
+| element assignment | only dictionaries have `d[key] = value`; array elements still have no assignment syntax and grow with `+` and `append` |
 | inheritance, class-level fields | one parent per class; `static` covers methods, not fields |
 | packages and module objects | `from` only takes names out of one file; there are no package directories and no module value with members |
-| Python containers and objects | objects are wrapped in `PythonObject`, so attributes and methods work; dict indexing and attribute assignment have no syntax yet |
+| Python containers and objects | Python dicts are wrapped in `PythonObject`, so only attributes and methods work, not indexing; the language has its own dictionary type |
 | pointers | only variables and `memory()` cells can be addressed; array elements, fields and function results cannot |
 | open-ended subscript | `a[:3]` needs a first index, `a[0:3]` works |
 | command-line runner | `.eps` files run through `run()` or `core.interpret` |

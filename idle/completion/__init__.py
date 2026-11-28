@@ -1,7 +1,11 @@
 import re
 import tkinter as tk
 
-MEMBER_WORDS = ("append", "添加")
+MEMBER_WORDS = (
+    "append", "添加",
+    "set", "设置", "get", "取", "has", "有", "remove", "删除",
+    "keys", "键", "values", "值", "length", "长度", "clear", "清空",
+)
 
 
 def _display_width(text):

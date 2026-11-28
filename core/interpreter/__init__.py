@@ -850,6 +850,140 @@ class String(BaseDataStructure):
         return f"{self.value}"
 
 
+class Dict(BaseDataStructure):
+    __slots__ = ("value",)
+
+    def __init__(self):
+        super().__init__(self)
+        self.value = {}
+        self.start_pos = self.end_pos = None
+
+    def is_true(self):
+        return len(self.value) > 0
+
+    def sub_block(self, from_, to, step):
+        if to is not None or step is not None:
+            return None, RuntimeResult().failure(exception.TypeErrorForFC(
+                self.start_pos, self.end_pos,
+                "Dictionary does not support slices"))
+
+        if not isinstance(from_, String):
+            return None, RuntimeResult().failure(exception.TypeErrorForFC(
+                self.start_pos, self.end_pos,
+                f"Dictionary key must be 'String', not '{type(from_).__name__}'"))
+
+        if from_.value not in self.value:
+            return None, RuntimeResult().failure(exception.NameErrorForFC(
+                self.start_pos, self.end_pos,
+                f"'{from_.value}' is not defined in dictionary"))
+
+        return self.value[from_.value], None
+
+    def _compare(self, other):
+        if not isinstance(other, Dict) or len(self.value) != len(other.value):
+            return Boolean(False), None
+
+        for key, value in self.value.items():
+            if key not in other.value:
+                return Boolean(False), None
+
+            equal, error = value.eq_to(other.value[key])
+            if error is not None:
+                return None, error
+            if not equal.is_true():
+                return Boolean(False), None
+
+        return Boolean(True), None
+
+    def eq_to(self, other):
+        equal, error = self._compare(other)
+        if error is not None:
+            return None, error
+        return equal.set_pos(self.start_pos, other.end_pos), None
+
+    def ne_to(self, other):
+        equal, error = self._compare(other)
+        if error is not None:
+            return None, error
+        return Boolean(not equal.is_true()).set_pos(self.start_pos, other.end_pos), None
+
+    @staticmethod
+    def _check_args(args, count, name, start_pos, end_pos):
+        if len(args) != count:
+            raise exception.TypeErrorForFC(
+                start_pos, end_pos,
+                f"Method '{name}' takes {count} arg(s), but {len(args)} were passed")
+
+    @staticmethod
+    def _check_key(value, start_pos, end_pos):
+        if not isinstance(value, String):
+            raise exception.TypeErrorForFC(
+                start_pos, end_pos,
+                f"Dictionary key must be 'String', not '{type(value).__name__}'")
+
+    def call_method(self, name, args, start_pos, end_pos):
+        if name in ("set", "设置"):
+            self._check_args(args, 2, name, start_pos, end_pos)
+            self._check_key(args[0], start_pos, end_pos)
+            value = args[1]
+            if isinstance(value, BaseNullCallBackButValue):
+                value = value.copy_value
+            self.value[args[0].value] = value
+            return BaseNullCallBackButValue(value)
+
+        if name in ("get", "取"):
+            if len(args) not in (1, 2):
+                raise exception.TypeErrorForFC(
+                    start_pos, end_pos,
+                    f"Method '{name}' takes 1 or 2 arg(s), but {len(args)} were passed")
+            self._check_key(args[0], start_pos, end_pos)
+            if args[0].value in self.value:
+                return self.value[args[0].value]
+            if len(args) == 2:
+                default = args[1]
+                if isinstance(default, BaseNullCallBackButValue):
+                    default = default.copy_value
+                return default
+            return Boolean(None)
+
+        if name in ("has", "有"):
+            self._check_args(args, 1, name, start_pos, end_pos)
+            self._check_key(args[0], start_pos, end_pos)
+            return Boolean(args[0].value in self.value)
+
+        if name in ("remove", "删除"):
+            self._check_args(args, 1, name, start_pos, end_pos)
+            self._check_key(args[0], start_pos, end_pos)
+            if args[0].value not in self.value:
+                return Boolean(None)
+            return self.value.pop(args[0].value)
+
+        if name in ("keys", "键"):
+            self._check_args(args, 0, name, start_pos, end_pos)
+            return Array([String(key) for key in self.value])
+
+        if name in ("values", "值"):
+            self._check_args(args, 0, name, start_pos, end_pos)
+            return Array(list(self.value.values()))
+
+        if name in ("length", "长度"):
+            self._check_args(args, 0, name, start_pos, end_pos)
+            return Integer(len(self.value))
+
+        if name in ("clear", "清空"):
+            self._check_args(args, 0, name, start_pos, end_pos)
+            self.value.clear()
+            return BaseNullCallBackButValue(Boolean(None))
+
+        raise exception.NameErrorForFC(
+            start_pos, end_pos,
+            f"Method '{name}' is not defined in Dictionary")
+
+    def __repr__(self):
+        pairs = [f'"{key}": {value}' for key, value in self.value.items()]
+        return "{" + ", ".join(pairs) + "}"
+
+
 class Integer(BaseDataStructure):
     __slots__ = ("value",)
 
@@ -1567,6 +1701,10 @@ class Interpreter:
 
             return method.execute_method(args, symbol, owner.instance, owner_group)
 
+        if isinstance(owner, Dict):
+            return owner.call_method(method_name, args,
+                                     call_node.node_to_call.pos_start, call_node.node_to_call.pos_end)
+
         # Python 对象自己负责参数和返回值转换
         if hasattr(owner, "call_attribute"):
             return owner.call_attribute(method_name, args, call_node.pos_start, call_node.pos_end)
@@ -1619,6 +1757,10 @@ class Interpreter:
 
             if isinstance(child_node, parser.nodes.FunctionCallNode):
                 owner = self.call_value_method(owner, child_node, symbol, support_chinese)
+                continue
+
+            if isinstance(child_node, parser.nodes.IndexNode):
+                owner = self.apply_index(owner, child_node, symbol, support_chinese, father_call)
                 continue
 
             raise exception.SyntaxErrorForFC(
@@ -1696,6 +1838,18 @@ class Interpreter:
         return BaseNullCallBackButValue(None)
 
     # 语法糖
+    def apply_index(self, value, index_node, symbol, support_chinese, father_call):
+        indexes = [self.visit(item, symbol, support_chinese, father_call)
+                   for item in index_node.index_nodes]
+        from_index = indexes[0]
+        to_index = indexes[1] if len(indexes) > 1 else None
+        step_index = indexes[2] if len(indexes) > 2 else None
+
+        result, error = value.sub_block(from_index, to_index, step_index)
+        if error is not None:
+            raise error.error
+        return result.set_pos(index_node.pos_start, index_node.pos_end)
+
     def visit_SubBlockNode(self, node, symbol, support_chinese, father_call):
         value = self.visit(node.element_nodes, symbol, support_chinese, father_call)
         from_index_token = self.visit(node.from_index_token, symbol, support_chinese, father_call)
@@ -1708,6 +1862,27 @@ class Interpreter:
         if error is not None:
             raise error.error
         return result.set_pos(node.pos_start, node.pos_end)
+
+    def visit_SubscriptAssignNode(self, node, symbol, support_chinese, father_call):
+        target = self.visit(node.target_node, symbol, support_chinese, father_call)
+        if not isinstance(target, Dict):
+            raise exception.TypeErrorForFC(
+                node.pos_start, node.pos_end,
+                f"Can not assign to a subscript of '{type(target).__name__}'")
+
+        key_node = node.index_nodes[0]
+        key = self.visit(key_node, symbol, support_chinese, father_call)
+        if not isinstance(key, String):
+            raise exception.TypeErrorForFC(
+                key_node.pos_start, key_node.pos_end,
+                f"Dictionary key must be 'String', not '{type(key).__name__}'")
+
+        value = self.visit(node.value_node, symbol, support_chinese, father_call)
+        if isinstance(value, BaseNullCallBackButValue):
+            value = value.copy_value
+
+        target.value[key.value] = value
+        return BaseNullCallBackButValue(value)
 
     def visit_BooleanNode(self, node, symbol, support_chinese, father_call):
         return Boolean(node.boolean).set_pos(node.pos_start, node.pos_end)
@@ -1725,6 +1900,22 @@ class Interpreter:
         elements = [self.visit(element, symbol, support_chinese, father_call)
                     for element in node.element_nodes]
         return Array(elements).set_pos(node.pos_start, node.pos_end)
+
+    def visit_DictNode(self, node, symbol, support_chinese, father_call):
+        result = Dict()
+        for key_node, value_node in node.pairs:
+            key = self.visit(key_node, symbol, support_chinese, father_call)
+            if not isinstance(key, String):
+                raise exception.TypeErrorForFC(
+                    key_node.pos_start, key_node.pos_end,
+                    f"Dictionary key must be 'String', not '{type(key).__name__}'")
+
+            value = self.visit(value_node, symbol, support_chinese, father_call)
+            if isinstance(value, BaseNullCallBackButValue):
+                value = value.copy_value
+            result.value[key.value] = value
+
+        return result.set_pos(node.pos_start, node.pos_end)
 
     def visit_BinaryOperationNode(self, node, symbol, support_chinese, father_call):
         left = self.visit(node.left_node, symbol, support_chinese, father_call)

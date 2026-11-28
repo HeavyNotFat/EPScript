@@ -1,0 +1,28 @@
+var user = {
+    "name": "Ada",
+    "age": 36,
+    "admin": true
+}
+
+output(user["name"])
+output(user.length())
+
+user["age"] = 37
+user["lang"] = "EPScript"
+
+output(user)
+output(user.has("lang"))
+output(user.get("missing", "none"))
+output(user.remove("admin"))
+output(user.keys())
+output(user["age"])
+
+class Settings {
+    function init() {
+        self.values = {"debug": false}
+    }
+}
+
+var settings = Settings()
+settings.values["debug"] = true
+output(settings.values)
