@@ -1,0 +1,22 @@
+class Point {
+    function init(x, y) {
+        self.x = x
+        self.y = y
+    }
+
+    function move(dx, dy) {
+        self.x = self.x + dx
+        self.y = self.y + dy
+    }
+
+    function show() {
+        output("(" + String(self.x) + ", " + String(self.y) + ")")
+    }
+}
+
+var p = Point(3, 4)
+p.show()
+
+p.move(10, -4)
+p.show()
+output(p.x + p.y)
