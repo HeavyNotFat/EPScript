@@ -4,11 +4,8 @@
 
 EPScript is a small scripting language implemented in pure Python: a hand-written lexer, a recursive-descent parser, and an evaluator that walks the resulting AST. The pipeline lives in `core/` and imports nothing outside the standard library, so there is no install step and no dependency to manage.
 
-<<<<<<< HEAD
 The feature set stays close to the basics: values, arithmetic, `if`, `for`, `while`, functions, classes, arrays, strings, and six built-in functions. The one unusual trait is that every keyword and every bracket has a Chinese spelling next to the ASCII one, and both spellings go through the same parser. Files written the Chinese way use the `.epsc` extension, the ASCII dialect uses `.eps`.
-=======
-The feature set stays close to the basics: values, arithmetic, `if`, `for`, `while`, functions, arrays, strings, and six built-in functions. The one unusual trait is that every keyword and every bracket has a Chinese spelling next to the ASCII one, and both spellings go through the same parser. Files written the Chinese way use the `.epsc` extension, the ASCII dialect uses `.eps`.
->>>>>>> 73b03bba49ffa7595bcfc6c7544305f4ecc1d9df
+
 
 ```eps
 function fib(n) {
