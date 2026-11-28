@@ -1,0 +1,17 @@
+function in_range(value, low, high) {
+    return value >= low and value <= high
+}
+
+var score = 72
+
+if (in_range(score, 60, 90)) {
+    output("pass")
+}
+
+if (score < 60 or score >= 90) {
+    output("need review")
+}
+
+if (not (score == 0)) {
+    output("has score")
+}

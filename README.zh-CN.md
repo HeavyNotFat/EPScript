@@ -4,7 +4,7 @@
 
 EPScript 是用纯 Python 实现的小型脚本语言，分为三段：手写的词法分析、递归下降的语法分析，以及遍历 AST 的求值器。整条流水线都在 `core/` 下，只用到标准库，所以不用安装，也没有依赖要管。
 
-语法刻意保持在基础范围内：值、算术、`if`、`for`、`while`、函数、类、数组、字符串、跨文件导入与内置库，再加六个内置函数。比较特别的一点是，每个关键字和每种括号除了 ASCII 写法之外还有一个中文写法，两种写法共用同一套语法分析。用中文方言写的文件以 `.epsc` 结尾，用 ASCII 方言的以 `.eps` 结尾。`core/libs` 里放着随解释器发布的库，Python 写的库通过 `core/bridge` 兼容层接进来。
+语法刻意保持在基础范围内：值、算术、逻辑运算、`if`、`for`、`while`、函数、类、数组、字符串、跨文件导入与内置库，再加六个内置函数。比较特别的一点是，每个关键字和每种括号除了 ASCII 写法之外还有一个中文写法，两种写法共用同一套语法分析。用中文方言写的文件以 `.epsc` 结尾，用 ASCII 方言的以 `.eps` 结尾。`core/libs` 里放着随解释器发布的库，Python 写的库通过 `core/bridge` 兼容层接进来。
 
 ```eps
 function fib(n) {
@@ -94,6 +94,7 @@ result = EPScript.core.interpret(source, False, path, "<module>")
 | [`16_import.epsc`](examples/16_import.epsc) | 中文方言下的同一份导入 |
 | [`17_library.eps`](examples/17_library.eps) | 从内置库 `math` 和 Python 写的 `text` 里取名字 |
 | [`18_bridge.eps`](examples/18_bridge.eps) | 给 Python 端的 `EPScript.load` 调的脚本，只有函数定义 |
+| [`19_logic.eps`](examples/19_logic.eps) | `and` / `or` / `not` 组合条件，包括函数里的短路判断 |
 | [`mathlib.eps`](examples/mathlib.eps) | 上面两个例子导入的模块 |
 
 ## IDLE
@@ -166,7 +167,10 @@ output(total)
 | 1（最紧） | `**` `%` | `2 ** 10` 得 `1024` |
 | 2 | `*` `/` | `/` 是精确的小数除法：`7 / 2` 得 `3.5` |
 | 3 | `+` `-` | `+` 同时用于拼字符串和往数组追加 |
-| 4（最松） | `==` `!=` `<` `<=` `>` `>=` | 比较 |
+| 4 | `==` `!=` `<` `<=` `>` `>=` | 比较 |
+| 5 | `not` `!` | 取反，`not a == b` 按 `not (a == b)` 算 |
+| 6 | `and` `&` | 两边都真才为真，短路 |
+| 7（最松） | `or` `\|` | 有一边真就为真，短路 |
 
 同级左结合，`( )` 可以改变顺序。
 
@@ -176,7 +180,8 @@ output(total)
 - `"ab" * 3` 重复字符串。
 - `array + value` 只追加一个元素。`array + [value]` 追加的是那个数组本身，不是拼接。
 - `<`、`<=`、`>`、`>=` 只对数字有效；`==` 和 `!=` 对任意两个同类值都有效。
-- `!` 取反一个加了括号的条件：`!(a == b)`。没有 `and` / `or`，需要并联条件时只能嵌套。
+- `and` / `or` 把两边当条件看，结果一定是 `true` 或 `false`，并且短路：`a and b` 在 `a` 为假时不算 `b`，`a or b` 在 `a` 为真时不算 `b`。
+- `not` 是前缀，比比较松、比 `and` 紧；`&`、`|`、`!` 和 `and`、`or`、`not` 完全等价。
 
 ## 条件
 
@@ -213,6 +218,24 @@ if (points >= 90) {
 }
 
 if (points >= 60) { output("passed") } else { output("failed") }
+```
+
+条件里可以写 `and` / `or` / `not`（中文 `并且` / `或者` / `非`），结果是布尔值，短路求值：
+
+```eps
+var score = 72
+
+if (score >= 60 and score < 90) {
+    output("pass")
+}
+
+if (score < 60 or score >= 90) {
+    output("need review")
+}
+
+if (not (score == 0)) {
+    output("has score")
+}
 ```
 
 ## 循环
@@ -656,6 +679,9 @@ print(script.call("describe", "EPScript"))    # hello, EPScript
 | `extends` | `继承` | 指定父类 |
 | `import` | `导入` | 从模块里取名字 |
 | `as` | `作为` | 给导入的名字起别名 |
+| `and` | `并且` | 逻辑与，也可写 `&` |
+| `or` | `或者` | 逻辑或，也可写 `\|` |
+| `not` | `非` | 逻辑非，也可写 `!` |
 
 标点是一一对应的：
 
@@ -743,7 +769,6 @@ EPScript/
 
 | 缺什么 | 说明 |
 |:--|:--|
-| `and` / `or` | `&` 和 `|` 能识别，但没有语法规则用到它们；条件只能嵌套 |
 | 元素赋值 | 没有 `a[0] = 1` 这种写法；数组靠 `+` 和 `append` 增长 |
 | 多继承、类级字段 | 每个类只能有一个父类；`static` 只覆盖方法，没有类级字段 |
 | 包与模块对象 | `from` 只从单个文件里取名字，没有包目录，也没有能点成员的模块对象 |

@@ -612,24 +612,6 @@ class Parser:
             if res.error: return res
             return res.success(nodes.UnaryOperationNode(tok, atom))
 
-        elif tok.type == token.tokens.NOT:
-            res.register(self.advance())
-            if self.current_token.type == token.tokens.LEFT_PARENT:
-                res.register(self.advance())
-                condition = res.register(self.condition())
-                if res.error: return res
-                if self.current_token.type == token.tokens.RIGHT_PARENT:
-                    res.register(self.advance())
-                else:
-                    return res.failure(exception.SyntaxErrorForFC(
-                        self.current_token.pos_start, self.current_token.pos_end,
-                        "Parenthesis is not closed, did you forget ')'?"
-                    ))
-                return res.success(nodes.UnaryOperationNode(tok, condition))
-            else:
-                return res.failure(exception.SyntaxErrorForFC(tok.pos_start, self.current_token.pos_end,
-                                                            "Expected '('"))
-
         elif tok.type == token.tokens.VARIABLE:
             return self.identifier(tok, linking_call)
 
@@ -756,10 +738,53 @@ class Parser:
     def expression(self):
         return self.binary_operation(self.term, [token.tokens.PLUS, token.tokens.MINUS])
 
-    def condition(self):
+    def comparison(self):
         return self.binary_operation(self.expression, [token.tokens.EQUAL, token.tokens.NOT_EQUAL,
                                                       token.tokens.GREATER, token.tokens.GREATER_EQUAL,
                                                       token.tokens.LESSER, token.tokens.LESSER_EQUAL])
+
+    def not_expression(self):
+        res = ParserResult()
+
+        if self.current_token.type == token.tokens.NOT:
+            operator_token = self.current_token
+            res.register(self.advance())
+            operand = res.register(self.not_expression())
+            if res.error: return res
+            return res.success(nodes.UnaryOperationNode(operator_token, operand))
+
+        return self.comparison()
+
+    def and_expression(self):
+        res = ParserResult()
+        left = res.register(self.not_expression())
+        if res.error: return res
+
+        while self.current_token.type == token.tokens.AND:
+            operator_token = self.current_token
+            res.register(self.advance())
+            right = res.register(self.not_expression())
+            if res.error: return res
+            left = nodes.BinaryOperationNode(left, operator_token, right)
+
+        return res.success(left)
+
+    def or_expression(self):
+        res = ParserResult()
+        left = res.register(self.and_expression())
+        if res.error: return res
+
+        while self.current_token.type == token.tokens.OR:
+            operator_token = self.current_token
+            res.register(self.advance())
+            right = res.register(self.and_expression())
+            if res.error: return res
+            left = nodes.BinaryOperationNode(left, operator_token, right)
+
+        return res.success(left)
+
+    def condition(self):
+        return self.or_expression()
 
     def statements(self):
         res = ParserResult()

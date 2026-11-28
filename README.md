@@ -4,7 +4,7 @@
 
 EPScript is a small scripting language implemented in pure Python: a hand-written lexer, a recursive-descent parser, and an evaluator that walks the resulting AST. The pipeline lives in `core/` and imports nothing outside the standard library, so there is no install step and no dependency to manage.
 
-The feature set stays close to the basics: values, arithmetic, `if`, `for`, `while`, functions, classes, arrays, strings, cross-file imports, built-in libraries, and six built-in functions. The one unusual trait is that every keyword and every bracket has a Chinese spelling next to the ASCII one, and both spellings go through the same parser. Files written the Chinese way use the `.epsc` extension, the ASCII dialect uses `.eps`. The libraries shipped with the interpreter live in `core/libs`; the ones written in Python come in through the `core/bridge` compatibility layer.
+The feature set stays close to the basics: values, arithmetic, logic, `if`, `for`, `while`, functions, classes, arrays, strings, cross-file imports, built-in libraries, and six built-in functions. The one unusual trait is that every keyword and every bracket has a Chinese spelling next to the ASCII one, and both spellings go through the same parser. Files written the Chinese way use the `.epsc` extension, the ASCII dialect uses `.eps`. The libraries shipped with the interpreter live in `core/libs`; the ones written in Python come in through the `core/bridge` compatibility layer.
 
 
 ```eps
@@ -95,6 +95,7 @@ Each file in `examples/` can be loaded with `run("examples/<file>")`.
 | [`16_import.epsc`](examples/16_import.epsc) | the same import in the Chinese dialect |
 | [`17_library.eps`](examples/17_library.eps) | names taken from the built-in `math` and from the Python-backed `text` |
 | [`18_bridge.eps`](examples/18_bridge.eps) | a function-only script for `EPScript.load` on the Python side |
+| [`19_logic.eps`](examples/19_logic.eps) | `and` / `or` / `not` combining conditions, including short-circuit checks in a function |
 | [`mathlib.eps`](examples/mathlib.eps) | the module the two import examples above import |
 
 ## IDLE
@@ -167,7 +168,10 @@ Every function call gets a fresh scope whose parent is the scope that made the c
 | 1, tightest | `**` `%` | `2 ** 10` is `1024` |
 | 2 | `*` `/` | `/` is exact decimal division: `7 / 2` is `3.5` |
 | 3 | `+` `-` | `+` also joins strings and appends to arrays |
-| 4, loosest | `==` `!=` `<` `<=` `>` `>=` | comparisons |
+| 4 | `==` `!=` `<` `<=` `>` `>=` | comparisons |
+| 5 | `not` `!` | negation; `not a == b` reads as `not (a == b)` |
+| 6 | `and` `&` | true only when both sides are true, short-circuits |
+| 7, loosest | `or` `\|` | true when either side is true, short-circuits |
 
 Every group is left-associative; `( )` overrides the order.
 
@@ -177,7 +181,8 @@ A few rules are worth knowing up front:
 - `"ab" * 3` repeats a string.
 - `array + value` returns a new array with one more element; the left side is left alone. `array + [value]` adds the array itself, it does not concatenate.
 - `<`, `<=`, `>`, `>=` work on numbers only. `==` and `!=` work on any two values of the same kind.
-- `!` negates a parenthesised condition: `!(a == b)`. There are no `and` / `or` operators; nest the conditions instead.
+- `and` / `or` treat both sides as conditions and always yield `true` or `false`; they short-circuit, so `b` is not evaluated in `a and b` when `a` is false, nor in `a or b` when `a` is true.
+- `not` is a prefix operator, looser than a comparison and tighter than `and`. `&`, `|` and `!` are exact synonyms for `and`, `or` and `not`.
 
 ## Conditionals
 
@@ -214,6 +219,24 @@ if (points >= 90) {
 }
 
 if (points >= 60) { output("passed") } else { output("failed") }
+```
+
+Conditions also take `and` / `or` / `not` (Chinese `并且` / `或者` / `非`); they produce booleans and short-circuit:
+
+```eps
+var score = 72
+
+if (score >= 60 and score < 90) {
+    output("pass")
+}
+
+if (score < 60 or score >= 90) {
+    output("need review")
+}
+
+if (not (score == 0)) {
+    output("has score")
+}
 ```
 
 ## Loops
@@ -658,6 +681,9 @@ Chinese mode accepts English keywords as well, so both can appear in one file. A
 | `extends` | `继承` | name the parent class |
 | `import` | `导入` | take names out of a module |
 | `as` | `作为` | rename an imported name |
+| `and` | `并且` | logical and, also `&` |
+| `or` | `或者` | logical or, also `\|` |
+| `not` | `非` | logical not, also `!` |
 
 Punctuation is mapped one to one:
 
@@ -745,7 +771,6 @@ Everything documented above was run against the current source. What is left is 
 
 | Missing | Notes |
 |:--|:--|
-| `and` / `or` | `&` and `|` are lexed, but no parser rule uses them; nest the conditions instead |
 | element assignment | `a[0] = 1` has no syntax; arrays grow with `+` and `append` |
 | inheritance, class-level fields | one parent per class; `static` covers methods, not fields |
 | packages and module objects | `from` only takes names out of one file; there are no package directories and no module value with members |

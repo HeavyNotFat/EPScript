@@ -25,6 +25,9 @@ KWLIST_EN = [
     "extends",  # 20
     "import",  # 21
     "as",  # 22
+    "and",  # 23
+    "or",  # 24
+    "not",  # 25
 ]
 KWLIST_ZH = [
     "设置",
@@ -50,6 +53,9 @@ KWLIST_ZH = [
     "继承",
     "导入",
     "作为",
+    "并且",
+    "或者",
+    "非",
 ]
 
 # 数据结构
@@ -88,6 +94,16 @@ OR = "OR"  # |
 NOT = "NOT"   # !
 ONION = "ONION"  # :
 DOT = "DOT"  # .
+
+# 逻辑词和 & | ! 共用一个记号，语法分析里就不用再分关键字
+KEYWORD_OPERATORS = {
+    "and": AND,
+    "or": OR,
+    "not": NOT,
+    "并且": AND,
+    "或者": OR,
+    "非": NOT,
+}
 
 EOF = "EOF"
 NEWLINE = "NEWLINE"

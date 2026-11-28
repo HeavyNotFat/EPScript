@@ -1516,8 +1516,18 @@ class Interpreter:
         res = RuntimeResult()
         left = res.register(self.visit(node.left_node, symbol, support_chinese, father_call))
         if res.should_return(): return res
+
+        # and / or 先看左边，结果定得下来就不算右边
+        if node.operator_token.type == token.tokens.AND and not left.is_true():
+            return res.success(Boolean(False).set_pos(node.pos_start, node.pos_end))
+        if node.operator_token.type == token.tokens.OR and left.is_true():
+            return res.success(Boolean(True).set_pos(node.pos_start, node.pos_end))
+
         right = res.register(self.visit(node.right_node, symbol, support_chinese, father_call))
         if res.should_return(): return res
+
+        if node.operator_token.type in (token.tokens.AND, token.tokens.OR):
+            return res.success(Boolean(right.is_true()).set_pos(node.pos_start, node.pos_end))
 
         if node.operator_token.type == token.tokens.PLUS:
             result, error = left.add_to(right)
@@ -1561,7 +1571,7 @@ class Interpreter:
         elif node.operator_token.type == token.tokens.NOT:
             number = res.register(self.visit(node.node, symbol, support_chinese, father_call))
             if res.should_return(): return res
-            number, error = number.eq_to(Boolean(False))
+            number, error = Boolean(not number.is_true()), None
         else:
             number = res.register(self.visit(node.node, symbol, support_chinese, father_call))
             if res.should_return(): return res

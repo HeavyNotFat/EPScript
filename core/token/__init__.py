@@ -191,12 +191,16 @@ class Lexer:
             literal_char += self.current_char
             self.advance()
 
-        if self.chinese_keyword and (literal_char in tokens.KWLIST_ZH or literal_char in tokens.KWLIST_EN):
-            return Token(tokens.KEYWORD, literal_char, pos_start=pos_start, pos_end=self.pos.copy())
-        elif not self.chinese_keyword and literal_char in tokens.KWLIST_EN:
-            return Token(tokens.KEYWORD, literal_char, pos_start=pos_start, pos_end=self.pos.copy())
+        if self.chinese_keyword:
+            keyword = literal_char in tokens.KWLIST_ZH or literal_char in tokens.KWLIST_EN
         else:
+            keyword = literal_char in tokens.KWLIST_EN
+
+        if not keyword:
             return Token(tokens.VARIABLE, literal_char, pos_start=pos_start, pos_end=self.pos.copy())
+
+        return Token(tokens.KEYWORD_OPERATORS.get(literal_char, tokens.KEYWORD), literal_char,
+                     pos_start=pos_start, pos_end=self.pos.copy())
 
     def _make_string(self, end_symbol: str) -> tuple[exception.BaseExceptionForFC | None, Token | None]:
         start_pos = self.pos.copy()
