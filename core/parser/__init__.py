@@ -563,6 +563,18 @@ class Parser:
 
         return res.success(nodes.ClassCallNode(node, atom))
 
+    def postfix(self, node):
+        res = ParserResult()
+
+        while self.current_token.type in (token.tokens.DOT, token.tokens.LEFT_BRACKET):
+            if self.current_token.type == token.tokens.DOT:
+                node = res.register(self.member_access(node))
+            else:
+                node = res.register(self.subscript(node))
+            if res.error: return res
+
+        return res.success(node)
+
     def identifier(self, tok, linking_call: bool = True):
         res = ParserResult()
         res.register(self.advance())
@@ -611,6 +623,28 @@ class Parser:
             atom = res.register(self.atom())
             if res.error: return res
             return res.success(nodes.UnaryOperationNode(tok, atom))
+
+        elif tok.type == token.tokens.AT:
+            res.register(self.advance())
+            operand = res.register(self.atom(False))
+            if res.error: return res
+            operand = res.register(self.postfix(operand))
+            if res.error: return res
+            if not isinstance(operand, nodes.VarAccessNode):
+                return res.failure(exception.SyntaxErrorForFC(
+                    tok.pos_start, operand.pos_end,
+                    "Can only take the address of a variable"
+                ))
+            return res.success(nodes.AddressNode(operand, tok.pos_start, operand.pos_end))
+
+        elif tok.type == token.tokens.DOLLAR:
+            res.register(self.advance())
+            operand = res.register(self.atom(False))
+            if res.error: return res
+            # 后缀比前缀紧：$self.pointer 先取成员，再解引用
+            operand = res.register(self.postfix(operand))
+            if res.error: return res
+            return res.success(nodes.DerefNode(operand, tok.pos_start, operand.pos_end))
 
         elif tok.type == token.tokens.VARIABLE:
             return self.identifier(tok, linking_call)
@@ -914,6 +948,13 @@ class Parser:
         if res.error:
             # 条件里已经给出了具体原因，别再盖成一句笼统的提示
             return res
+
+        if self.current_token.type == token.tokens.COPY and isinstance(expr, nodes.DerefNode):
+            res.register(self.advance())
+            value_node = res.register(self.condition())
+            if res.error: return res
+            return res.success(nodes.PointerAssignNode(expr.pointer_node, value_node))
+
         return res.success(expr)
 
     def binary_operation(self, function: callable, operators: list):

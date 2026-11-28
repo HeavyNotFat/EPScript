@@ -4,7 +4,7 @@
 
 EPScript is a small scripting language implemented in pure Python: a hand-written lexer, a recursive-descent parser, and an evaluator that walks the resulting AST. The pipeline lives in `core/` and imports nothing outside the standard library, so there is no install step and no dependency to manage.
 
-The feature set stays close to the basics: values, arithmetic, logic, `if`, `for`, `while`, functions, classes, arrays, strings, cross-file imports, built-in libraries, and six built-in functions. The one unusual trait is that every keyword and every bracket has a Chinese spelling next to the ASCII one, and both spellings go through the same parser. Files written the Chinese way use the `.epsc` extension, the ASCII dialect uses `.eps`. The libraries shipped with the interpreter live in `core/libs`; the ones written in Python come in through the `core/bridge` compatibility layer.
+The feature set stays close to the basics: values, arithmetic, logic, `if`, `for`, `while`, functions, classes, arrays, strings, cross-file imports, built-in libraries, pointers and memory, and seven built-in functions. The one unusual trait is that every keyword and every bracket has a Chinese spelling next to the ASCII one, and both spellings go through the same parser. Files written the Chinese way use the `.epsc` extension, the ASCII dialect uses `.eps`. The libraries shipped with the interpreter live in `core/libs`; the ones written in Python come in through the `core/bridge` compatibility layer.
 
 
 ```eps
@@ -96,6 +96,8 @@ Each file in `examples/` can be loaded with `run("examples/<file>")`.
 | [`17_library.eps`](examples/17_library.eps) | names taken from the built-in `math` and from the Python-backed `text` |
 | [`18_bridge.eps`](examples/18_bridge.eps) | a function-only script for `EPScript.load` on the Python side |
 | [`19_logic.eps`](examples/19_logic.eps) | `and` / `or` / `not` combining conditions, including short-circuit checks in a function |
+| [`20_pointer.eps`](examples/20_pointer.eps) | `@` / `$` and `memory()` reading and writing variables and memory cells |
+| [`21_linked_list.eps`](examples/21_linked_list.eps) | a linked list whose nodes are `memory(2)` blocks and whose `next` is a pointer |
 | [`mathlib.eps`](examples/mathlib.eps) | the module the two import examples above import |
 
 ## IDLE
@@ -555,6 +557,40 @@ total: 123
 
 A subscript returns a one-character String or a String slice. Other types are converted first, usually with `String`.
 
+## Pointers and memory
+
+`@` takes the address of a variable, `$` reads through a pointer, and `$p = value` writes through it. Both symbols stay ASCII in either dialect:
+
+```eps
+var value = 10
+var pointer = @value
+
+output($pointer)
+$pointer = 42
+output(value)
+```
+
+`memory(n)` allocates n cells and returns a pointer to the first one; `p + k` / `p - k` move inside the block, and going out of range raises `ValueError`:
+
+```eps
+var block = memory(3)
+$block = "a"
+$(block + 1) = "b"
+output($block)
+output($(block + 1))
+```
+
+Rules:
+
+- `@` only works on variables; expressions, function results, array elements and fields are rejected
+- a pointer to a variable cannot be moved, `p + 1` is a `TypeError`
+- a memory pointer has to stay in `[0, size)`
+- pointers print as `<pointer 0>` or `<pointer to 'value'>`
+- `@` and `$` are prefixes, but the postfix `.` / `[]` binds first: `$self.pointer` means `$(self.pointer)`; `$p + 1` still dereferences first, so write `$(p + 1)` to move first
+- `@parameter` points at the parameter cell, not the caller's variable; to keep a reference to the caller's variable, pass `@x` in and store that pointer directly
+
+The example is [`20_pointer.eps`](examples/20_pointer.eps), printing `10`, `42`, `a`, `b`. The linked list in [`21_linked_list.eps`](examples/21_linked_list.eps) uses the same pieces: each node is a two-cell block and `$(node + 1)` holds the next node.
+
 ## Built-in functions
 
 | Name | Chinese | Call | Notes |
@@ -566,6 +602,7 @@ A subscript returns a one-character String or a String slice. Other types are co
 | `String` | `文本` | `String(value)` | Formats any value as text. |
 | `isinstance` | `属于` | `isinstance(value, Class)` | True when the value is an instance of that class or a subclass of it. |
 | `run` | `运行` | `run("file.eps")` | Runs another file; `.epsc` selects Chinese keywords. |
+| `memory` | `内存` | `memory(size)` | Allocates size cells and returns a pointer to the first one. |
 
 A file loaded with `run` can read the variables of the caller, but the variables it declares stay inside it.
 
@@ -776,6 +813,7 @@ Everything documented above was run against the current source. What is left is 
 | inheritance, class-level fields | one parent per class; `static` covers methods, not fields |
 | packages and module objects | `from` only takes names out of one file; there are no package directories and no module value with members |
 | Python containers and objects | objects are wrapped in `PythonObject`, so attributes and methods work; dict indexing and attribute assignment have no syntax yet |
+| pointers | only variables and `memory()` cells can be addressed; array elements, fields and function results cannot |
 | open-ended subscript | `a[:3]` needs a first index, `a[0:3]` works |
 | command-line runner | `.eps` files run through `run()` or `core.interpret` |
 | test suite | [TestUnits/](TestUnits/) holds two sample programs, not tests |

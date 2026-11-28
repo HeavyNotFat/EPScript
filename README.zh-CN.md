@@ -4,7 +4,7 @@
 
 EPScript 是用纯 Python 实现的小型脚本语言，分为三段：手写的词法分析、递归下降的语法分析，以及遍历 AST 的求值器。整条流水线都在 `core/` 下，只用到标准库，所以不用安装，也没有依赖要管。
 
-语法刻意保持在基础范围内：值、算术、逻辑运算、`if`、`for`、`while`、函数、类、数组、字符串、跨文件导入与内置库，再加六个内置函数。比较特别的一点是，每个关键字和每种括号除了 ASCII 写法之外还有一个中文写法，两种写法共用同一套语法分析。用中文方言写的文件以 `.epsc` 结尾，用 ASCII 方言的以 `.eps` 结尾。`core/libs` 里放着随解释器发布的库，Python 写的库通过 `core/bridge` 兼容层接进来。
+语法刻意保持在基础范围内：值、算术、逻辑运算、`if`、`for`、`while`、函数、类、数组、字符串、跨文件导入与内置库、指针与内存，再加七个内置函数。比较特别的一点是，每个关键字和每种括号除了 ASCII 写法之外还有一个中文写法，两种写法共用同一套语法分析。用中文方言写的文件以 `.epsc` 结尾，用 ASCII 方言的以 `.eps` 结尾。`core/libs` 里放着随解释器发布的库，Python 写的库通过 `core/bridge` 兼容层接进来。
 
 ```eps
 function fib(n) {
@@ -95,6 +95,8 @@ result = EPScript.core.interpret(source, False, path, "<module>")
 | [`17_library.eps`](examples/17_library.eps) | 从内置库 `math` 和 Python 写的 `text` 里取名字 |
 | [`18_bridge.eps`](examples/18_bridge.eps) | 给 Python 端的 `EPScript.load` 调的脚本，只有函数定义 |
 | [`19_logic.eps`](examples/19_logic.eps) | `and` / `or` / `not` 组合条件，包括函数里的短路判断 |
+| [`20_pointer.eps`](examples/20_pointer.eps) | `@` / `$` 和 `memory()`，读写变量和内存格 |
+| [`21_linked_list.eps`](examples/21_linked_list.eps) | 用 `memory(2)` 做节点、指针做 next 的链表 |
 | [`mathlib.eps`](examples/mathlib.eps) | 上面两个例子导入的模块 |
 
 ## IDLE
@@ -553,6 +555,40 @@ total: 123
 
 单下标返回一个字符，双下标返回子串。别的类型要先转换，一般用 `String`。
 
+## 指针与内存
+
+`@` 取变量的地址，`$` 读指针指向的值，`$p = 值` 写给指针指向的位置。两个符号在两种方言里都保持 ASCII：
+
+```eps
+var value = 10
+var pointer = @value
+
+output($pointer)
+$pointer = 42
+output(value)
+```
+
+`memory(n)` 分配 n 格内存，返回指向第一格的指针；`p + k` / `p - k` 在块内移动，越界报 `ValueError`：
+
+```eps
+var block = memory(3)
+$block = "a"
+$(block + 1) = "b"
+output($block)
+output($(block + 1))
+```
+
+几条规则：
+
+- `@` 只能取变量的地址；表达式、函数返回值、数组元素、类字段都不行
+- 变量指针不能偏移，`p + 1` 报 `TypeError`
+- 内存指针只能落在 `[0, size)` 里，读写都走 `$`
+- 指针打印成 `<pointer 0>` 或 `<pointer to 'value'>`
+- `@`、`$` 是前缀，但后缀 `.` / `[]` 先结合：`$self.pointer` 等于 `$(self.pointer)`；`$p + 1` 仍是“先取值再加一”，要偏移后再取值就写 `$(p + 1)`
+- `@参数` 取的是参数这一格；要让函数持有调用方的变量，直接传 `@x` 进来并保存这个指针，不要再 `@` 一次
+
+示例是 [`20_pointer.eps`](examples/20_pointer.eps)，输出 `10`、`42`、`a`、`b`。用这套东西写的链表在 [`21_linked_list.eps`](examples/21_linked_list.eps)：每个节点占两格内存，`$(node + 1)` 存下一个节点。
+
 ## 内置函数
 
 | 名称 | 中文 | 调用 | 说明 |
@@ -564,6 +600,7 @@ total: 123
 | `String` | `文本` | `String(value)` | 把任意值格式化成文本 |
 | `isinstance` | `属于` | `isinstance(value, Class)` | 值是那个类或其子类的实例时为真 |
 | `run` | `运行` | `run("file.eps")` | 运行另一个文件，`.epsc` 会启用中文关键字 |
+| `memory` | `内存` | `memory(size)` | 分配 size 格内存，返回指向第一格的指针 |
 
 用 `run` 加载的文件能读到调用方已有的变量，但它自己声明的变量留在文件内部。
 
@@ -774,6 +811,7 @@ EPScript/
 | 多继承、类级字段 | 每个类只能有一个父类；`static` 只覆盖方法，没有类级字段 |
 | 包与模块对象 | `from` 只从单个文件里取名字，没有包目录，也没有能点成员的模块对象 |
 | Python 容器与自定义对象 | 对象会包成 `PythonObject`，属性和方法能用；dict 的下标、属性赋值还没有对应写法 |
+| 指针 | 只能取变量地址和 `memory()` 的格子；数组元素、字段、函数返回值的地址还不行 |
 | 省略起点 | `a[:3]` 不行，得写成 `a[0:3]` |
 | 命令行入口 | `.eps` 文件要通过 `run()` 或 `core.interpret` 跑 |
 | 测试套件 | [TestUnits/](TestUnits/) 里是两个示例程序，不是测试 |

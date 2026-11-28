@@ -17,8 +17,10 @@ def interpret(syntax: str, support_chinese_keyword: bool, quote_file: str, quote
             # 函数和类本身的返回值只是定义，没必要回显
             if isinstance(value, (interpreter.BaseNullCallBackButValue, interpreter.BaseFunction, interpreter.Class)):
                 continue
-            else:
-                result.append(str(value))
+            # 没写 return 的函数返回 null，语句级的结果也不回显
+            if isinstance(value, interpreter.Boolean) and value.value == "null":
+                continue
+            result.append(str(value))
         if result:
             return '\n'.join(result)
         return None

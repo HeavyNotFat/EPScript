@@ -33,6 +33,9 @@ class ContinueSignal(ControlFlowSignal):
 # (绝对路径, mtime, 大小, 是否中文) -> (语法错误或 None, AST 或 None)
 PARSE_CACHE = {}
 
+# memory() 分配到的下一个地址，只用来显示指针
+MEMORY_TOP = 0
+
 
 def compile_file(path, support_chinese, module_name):
     stat = os.stat(path)
@@ -632,6 +635,36 @@ class BuiltinFunction(BaseFunction):
         return self.execute_Float(symbol)
     execute_Float_cnkeyword.arg_names = ['value']
 
+    def execute_memory(self, symbol):
+        global MEMORY_TOP
+
+        size = symbol.get('size')
+        if not isinstance(size, Integer):
+            raise exception.TypeErrorForFC(
+                self.start_pos, self.end_pos,
+                f"The argument 'size' must be 'Integer', not '{type(size).__name__}'")
+
+        try:
+            count = int(size.value)
+        except ValueError:
+            raise exception.TypeErrorForFC(
+                self.start_pos, self.end_pos,
+                "The argument 'size' must be a whole number")
+
+        if count <= 0:
+            raise exception.ValueErrorForFC(
+                self.start_pos, self.end_pos,
+                "Memory size must be greater than 0")
+
+        block = MemoryBlock([Boolean(None) for _ in range(count)], MEMORY_TOP)
+        MEMORY_TOP += count
+        return Pointer(MemoryLocation(block, 0))
+    execute_memory.arg_names = ['size']
+
+    def execute_memory_cnkeyword(self, symbol):
+        return self.execute_memory(symbol)
+    execute_memory_cnkeyword.arg_names = ['size']
+
     def copy(self):
         copy = BuiltinFunction(self.name)
         copy.set_pos(self.start_pos, self.end_pos)
@@ -1072,6 +1105,133 @@ class Float(BaseDataStructure):
         return f"{self.value}"
 
 
+class MemoryBlock:
+    __slots__ = ("cells", "base")
+
+    def __init__(self, cells, base):
+        self.cells = cells
+        self.base = base
+
+
+class VariableLocation:
+    __slots__ = ("symbol", "name")
+
+    def __init__(self, symbol, name):
+        self.symbol = symbol
+        self.name = name
+
+    def read(self):
+        return self.symbol.symbol_table[self.name]
+
+    def write(self, value):
+        self.symbol.set(self.name, value)
+
+    def __eq__(self, other):
+        return isinstance(other, VariableLocation) and self.symbol is other.symbol and self.name == other.name
+
+    def __hash__(self):
+        return hash((id(self.symbol), self.name))
+
+    def __repr__(self):
+        return f"to '{self.name}'"
+
+
+class MemoryLocation:
+    __slots__ = ("block", "index")
+
+    def __init__(self, block, index):
+        self.block = block
+        self.index = index
+
+    def read(self):
+        return self.block.cells[self.index]
+
+    def write(self, value):
+        self.block.cells[self.index] = value
+
+    def __eq__(self, other):
+        return isinstance(other, MemoryLocation) and self.block is other.block and self.index == other.index
+
+    def __hash__(self):
+        return hash((id(self.block), self.index))
+
+    def __repr__(self):
+        return str(self.block.base + self.index)
+
+
+class Pointer(BaseDataStructure):
+    __slots__ = ("location", "value")
+
+    def __init__(self, location):
+        super().__init__(self)
+        self.location = location
+        self.value = f"<pointer {location!r}>"
+        self.start_pos = self.end_pos = None
+
+    def is_true(self):
+        return True
+
+    def add_to(self, other) -> tuple:
+        if not isinstance(other, Integer):
+            return None, RuntimeResult().failure(exception.TypeErrorForFC(
+                self.start_pos, other.end_pos,
+                f"Unsupported operator '+' for 'Pointer' and '{type(other).__name__}'"))
+        if not isinstance(self.location, MemoryLocation):
+            return None, RuntimeResult().failure(exception.TypeErrorForFC(
+                self.start_pos, other.end_pos,
+                "A pointer to a variable can not be moved"))
+
+        try:
+            index = self.location.index + int(other.value)
+        except ValueError:
+            return None, RuntimeResult().failure(exception.TypeErrorForFC(
+                self.start_pos, other.end_pos,
+                "A pointer can only move by an integer"))
+
+        if not 0 <= index < len(self.location.block.cells):
+            return None, RuntimeResult().failure(exception.ValueErrorForFC(
+                self.start_pos, other.end_pos,
+                "Pointer is out of range"))
+
+        return Pointer(MemoryLocation(self.location.block, index)).set_pos(self.start_pos, other.end_pos), None
+
+    def sub_by(self, other) -> tuple:
+        if not isinstance(other, Integer):
+            return None, RuntimeResult().failure(exception.TypeErrorForFC(
+                self.start_pos, other.end_pos,
+                f"Unsupported operator '-' for 'Pointer' and '{type(other).__name__}'"))
+        try:
+            delta = int(other.value)
+        except ValueError:
+            return None, RuntimeResult().failure(exception.TypeErrorForFC(
+                self.start_pos, other.end_pos,
+                "A pointer can only move by an integer"))
+
+        if not isinstance(self.location, MemoryLocation):
+            return None, RuntimeResult().failure(exception.TypeErrorForFC(
+                self.start_pos, other.end_pos,
+                "A pointer to a variable can not be moved"))
+
+        index = self.location.index - delta
+        if not 0 <= index < len(self.location.block.cells):
+            return None, RuntimeResult().failure(exception.ValueErrorForFC(
+                self.start_pos, other.end_pos,
+                "Pointer is out of range"))
+
+        return Pointer(MemoryLocation(self.location.block, index)).set_pos(self.start_pos, other.end_pos), None
+
+    def eq_to(self, other):
+        equal = isinstance(other, Pointer) and self.location == other.location
+        return Boolean(equal).set_pos(self.start_pos, other.end_pos), None
+
+    def ne_to(self, other):
+        equal = isinstance(other, Pointer) and self.location == other.location
+        return Boolean(not equal).set_pos(self.start_pos, other.end_pos), None
+
+    def __repr__(self):
+        return self.value
+
+
 class Interpreter:
     owner_class = None
     # 节点类型到 visit_* 函数的缓存，避免每个节点都拼字符串再 getattr
@@ -1151,6 +1311,40 @@ class Interpreter:
 
         raise exception.NameErrorForFC(before_node.var_name_token.pos_start, before_node.var_name_token.pos_end,
                                        f"'{name}' is not defined")
+
+    def visit_AddressNode(self, node, symbol, support_chinese, father_call):
+        name = node.var_access_node.var_name_token.value
+        table = symbol
+        while table is not None:
+            if name in table.symbol_table:
+                return Pointer(VariableLocation(table, name)).set_pos(node.pos_start, node.pos_end)
+            table = table.parent
+
+        raise exception.NameErrorForFC(
+            node.var_access_node.pos_start, node.var_access_node.pos_end,
+            f"'{name}' is not defined")
+
+    def visit_DerefNode(self, node, symbol, support_chinese, father_call):
+        pointer = self.visit(node.pointer_node, symbol, support_chinese, father_call)
+        if not isinstance(pointer, Pointer):
+            raise exception.TypeErrorForFC(
+                node.pos_start, node.pos_end,
+                f"The value is not a pointer, it is '{type(pointer).__name__}'")
+        return pointer.location.read().set_pos(node.pos_start, node.pos_end)
+
+    def visit_PointerAssignNode(self, node, symbol, support_chinese, father_call):
+        pointer = self.visit(node.pointer_node, symbol, support_chinese, father_call)
+        if not isinstance(pointer, Pointer):
+            raise exception.TypeErrorForFC(
+                node.pos_start, node.pos_end,
+                f"The value is not a pointer, it is '{type(pointer).__name__}'")
+
+        value = self.visit(node.value_node, symbol, support_chinese, father_call)
+        if isinstance(value, BaseNullCallBackButValue):
+            value = value.copy_value
+
+        pointer.location.write(value)
+        return BaseNullCallBackButValue(value)
 
     @staticmethod
     def locate_module(package, quote_file):
@@ -1633,6 +1827,8 @@ BuiltinFunction.String = BuiltinFunction("String")
 BuiltinFunction.String_cnkeyword = BuiltinFunction("String_cnkeyword")
 BuiltinFunction.isinstance = BuiltinFunction("isinstance")
 BuiltinFunction.isinstance_cnkeyword = BuiltinFunction("isinstance_cnkeyword")
+BuiltinFunction.memory = BuiltinFunction("memory")
+BuiltinFunction.memory_cnkeyword = BuiltinFunction("memory_cnkeyword")
 
 SymbolTable_ = SymbolTable()
 SymbolTable_.set("output", BuiltinFunction.output)
@@ -1649,6 +1845,8 @@ SymbolTable_.set("String", BuiltinFunction.String)
 SymbolTable_.set("文本", BuiltinFunction.String_cnkeyword)
 SymbolTable_.set("isinstance", BuiltinFunction.isinstance)
 SymbolTable_.set("属于", BuiltinFunction.isinstance_cnkeyword)
+SymbolTable_.set("memory", BuiltinFunction.memory)
+SymbolTable_.set("内存", BuiltinFunction.memory_cnkeyword)
 
 
 def run(syntax_: str, support_chinese_keyword: bool,

@@ -94,6 +94,8 @@ OR = "OR"  # |
 NOT = "NOT"   # !
 ONION = "ONION"  # :
 DOT = "DOT"  # .
+AT = "AT"  # @
+DOLLAR = "DOLLAR"  # $
 
 # 逻辑词和 & | ! 共用一个记号，语法分析里就不用再分关键字
 KEYWORD_OPERATORS = {

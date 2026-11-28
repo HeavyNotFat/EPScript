@@ -1,0 +1,12 @@
+var value = 10
+var pointer = @value
+
+output($pointer)
+$pointer = 42
+output(value)
+
+var block = memory(3)
+$block = "a"
+$(block + 1) = "b"
+output($block)
+output($(block + 1))

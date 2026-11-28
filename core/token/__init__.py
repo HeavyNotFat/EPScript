@@ -162,6 +162,10 @@ class Lexer:
                 token.append(Token(tokens.AND, pos_start=self.pos.copy()))
             elif self.current_char == "|":
                 token.append(Token(tokens.OR, pos_start=self.pos.copy()))
+            elif self.current_char == "@":
+                token.append(Token(tokens.AT, pos_start=self.pos.copy()))
+            elif self.current_char == "$":
+                token.append(Token(tokens.DOLLAR, pos_start=self.pos.copy()))
             elif self.current_char == ":" or (self.chinese_keyword and self.current_char == "："):
                 token.append(Token(tokens.ONION, pos_start=self.pos.copy()))
             elif self.current_char == ";" or (self.chinese_keyword and self.current_char == "；"):

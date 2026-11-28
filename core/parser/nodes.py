@@ -49,6 +49,35 @@ class VarAccessNode:
         return f'{self.var_name_token} = <???>'
 
 
+class AddressNode:
+    __slots__ = ("var_access_node", "pos_start", "pos_end")
+
+    def __init__(self, var_access_node, pos_start, pos_end):
+        self.var_access_node = var_access_node
+        self.pos_start = pos_start
+        self.pos_end = pos_end
+
+
+class DerefNode:
+    __slots__ = ("pointer_node", "pos_start", "pos_end")
+
+    def __init__(self, pointer_node, pos_start, pos_end):
+        self.pointer_node = pointer_node
+        self.pos_start = pos_start
+        self.pos_end = pos_end
+
+
+class PointerAssignNode:
+    __slots__ = ("pointer_node", "value_node", "pos_start", "pos_end")
+
+    def __init__(self, pointer_node, value_node):
+        self.pointer_node = pointer_node
+        self.value_node = value_node
+
+        self.pos_start = self.pointer_node.pos_start
+        self.pos_end = self.value_node.pos_end
+
+
 class IfNode:
     __slots__ = ("cases", "else_case", "pos_start", "pos_end")
 
