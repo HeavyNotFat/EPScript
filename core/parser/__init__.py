@@ -68,6 +68,31 @@ class Parser:
         if 0 <= self.token_index < len(self.tokens):
             self.current_token = self.tokens[self.token_index]
 
+    def peek(self, offset=1):
+        index = self.token_index + offset
+        if 0 <= index < len(self.tokens):
+            return self.tokens[index]
+        return self.tokens[len(self.tokens) - 1]
+
+    @staticmethod
+    def is_politeness_keyword(current):
+        if current.type != token.tokens.KEYWORD:
+            return False
+        for index in (26, 27, 28, 29):
+            if current.matches(token.tokens.KEYWORD, token.tokens.KWLIST_EN[index]) or \
+                    current.matches(token.tokens.KEYWORD, token.tokens.KWLIST_ZH[index]):
+                return True
+        return False
+
+    def at_rude_suffix(self):
+        if self.current_token.type != token.tokens.OR:
+            return False
+        second = self.peek(1)
+        third = self.peek(2)
+        is_else = second.matches(token.tokens.KEYWORD, token.tokens.KWLIST_EN[5]) or \
+            second.matches(token.tokens.KEYWORD, token.tokens.KWLIST_ZH[5])
+        return is_else and third.type == token.tokens.NOT
+
     def while_expression(self):
         res = ParserResult()
 
@@ -723,6 +748,38 @@ class Parser:
             if res.error: return res
             return res.success(nodes.DerefNode(operand, tok.pos_start, operand.pos_end))
 
+        elif tok.type == token.tokens.MAYBE:
+            res.register(self.advance())
+            if self.current_token.type != token.tokens.LEFT_PARENT:
+                return res.failure(exception.SyntaxErrorForFC(
+                    tok.pos_start, self.current_token.pos_end,
+                    "Expected '(' after '?'"
+                ))
+            res.register(self.advance())
+
+            values = []
+            while self.current_token.type != token.tokens.RIGHT_PARENT:
+                values.append(res.register(self.condition()))
+                if res.error: return res
+                if self.current_token.type == token.tokens.COMMA:
+                    res.register(self.advance())
+                    continue
+                if self.current_token.type != token.tokens.RIGHT_PARENT:
+                    return res.failure(exception.SyntaxErrorForFC(
+                        self.current_token.pos_start, self.current_token.pos_end,
+                        "Expected ',' or ')'"
+                    ))
+
+            if not values:
+                return res.failure(exception.SyntaxErrorForFC(
+                    tok.pos_start, self.current_token.pos_end,
+                    "Superposition needs at least one value"
+                ))
+
+            pos_end = self.current_token.pos_start.copy()
+            res.register(self.advance())
+            return res.success(nodes.SuperpositionNode(values, tok.pos_start, pos_end))
+
         elif tok.type == token.tokens.VARIABLE:
             return self.identifier(tok, linking_call)
 
@@ -891,6 +948,9 @@ class Parser:
         if res.error: return res
 
         while self.current_token.type == token.tokens.OR:
+            if self.at_rude_suffix():
+                break
+
             operator_token = self.current_token
             res.register(self.advance())
             right = res.register(self.and_expression())
@@ -1003,6 +1063,17 @@ class Parser:
     def statement(self):
         res = ParserResult()
         pos_start = self.current_token.pos_start.copy()
+
+        politeness = 0
+        while self.is_politeness_keyword(self.current_token):
+            politeness += 1
+            res.register(self.advance())
+
+        if politeness:
+            inner = res.register(self.statement())
+            if res.error: return res
+            return res.success(nodes.PolitenessNode(politeness, inner, pos_start, inner.pos_end))
+
         if self.current_token.matches(token.tokens.KEYWORD, token.tokens.KWLIST_EN[14]) or \
                 self.current_token.matches(token.tokens.KEYWORD, token.tokens.KWLIST_ZH[14]):
             res.register(self.advance())
@@ -1054,6 +1125,12 @@ class Parser:
                     value_node = res.register(self.condition())
                     if res.error: return res
                     return res.success(nodes.SubscriptAssignNode(target_node, last.index_nodes, value_node))
+
+        if self.at_rude_suffix():
+            res.register(self.advance())
+            res.register(self.advance())
+            res.register(self.advance())
+            return res.success(nodes.PolitenessNode(-1, expr, pos_start, self.current_token.pos_start.copy()))
 
         return res.success(expr)
 

@@ -411,7 +411,6 @@ class Idle(tk.Tk):
         self.update_status()
 
     def outer_position(self):
-        # wm_geometry 里的坐标才是 geometry() 认的那套，winfo_x/y 会差一圈窗口边框
         match = re.match(r"\d+x\d+\+(-?\d+)\+(-?\d+)", self.wm_geometry())
         if match:
             return int(match.group(1)), int(match.group(2))

@@ -1,6 +1,9 @@
 import os
 import pathlib
 import decimal
+import hashlib
+import json
+import random
 import traceback
 from abc import abstractmethod
 
@@ -8,6 +11,10 @@ from .. import token
 from .. import parser
 from .. import exception
 from .. import libs
+from .. import cache
+
+# 礼貌优化开关：默认关闭，设为 True 才让敬语档位影响循环优化
+POLITENESS_ENABLED = False
 
 # 正在加载的模块，用来拦住循环导入；解释器每个函数调用都会新建，只能放在模块层
 IMPORT_STACK = []
@@ -282,9 +289,11 @@ class BaseFunction(BaseDataStructure):
 
 
 class Function(BaseFunction):
-    __slots__ = ("value", "show_value", "body_node", "arg_names", "support_chinese", "father_call", "closure")
+    __slots__ = ("value", "show_value", "body_node", "arg_names", "support_chinese", "father_call", "closure",
+                 "politeness", "politeness_enabled", "memoize", "cache_signature")
 
-    def __init__(self, name, body_node, arg_names, support_chinese, father_call, closure=None):
+    def __init__(self, name, body_node, arg_names, support_chinese, father_call, closure=None, politeness=0,
+                 politeness_enabled=False, memoize=False, cache_signature=None):
         super().__init__(name)
         self.value = f"<Function {self.name} @ self>"
         self.show_value = None
@@ -293,13 +302,35 @@ class Function(BaseFunction):
         self.support_chinese = support_chinese
         self.father_call = father_call
         self.closure = closure
+        self.politeness = politeness
+        self.politeness_enabled = politeness_enabled
+        self.memoize = memoize
+        self.cache_signature = cache_signature
 
     def execute(self, args, parent_symbol):
         return self.execute_method(args, parent_symbol, None)
 
     def execute_method(self, args, parent_symbol, instance, owner_class=None):
+        memo_key = None
+        if self.memoize and self.cache_signature and cache.ENABLED and \
+                Interpreter.active_politeness >= 0 and self.politeness >= 0:
+            encoded_args = [Interpreter.encode_cache_value(arg) for arg in args]
+            if all(item is not None for item in encoded_args):
+                memo_key = cache.function_key(self.cache_signature, encoded_args)
+                cached = cache.get(memo_key)
+                if cached is not None:
+                    cached_value = Interpreter.decode_cache_value(cached)
+                    if cached_value is not None:
+                        return cached_value
+
         interpreter = Interpreter()
         interpreter.owner_class = owner_class
+        interpreter.politeness_enabled = self.politeness_enabled
+        # 调试档会盖过被调函数的档位，保证 or else! 里调用的代码也不优化
+        if self.politeness_enabled:
+            interpreter.politeness = -1 if Interpreter.active_politeness < 0 else self.politeness
+        else:
+            interpreter.politeness = 0
         # 模块里的函数按定义处的作用域找名字，否则导入后调不到同模块的其它函数
         exec_ctx = self.generate_new_context(self.closure if self.closure is not None else parent_symbol)
 
@@ -315,16 +346,23 @@ class Function(BaseFunction):
             exec_ctx.set("super", proxy)
             exec_ctx.set("父类", proxy)
 
+        result = Boolean(None)
         try:
             interpreter.visit(self.body_node, exec_ctx, self.support_chinese, self.father_call)
         except ReturnSignal as signal:
-            return signal.value
+            result = signal.value
 
-        return Boolean(None)
+        if memo_key is not None:
+            encoded = Interpreter.encode_cache_value(result)
+            if encoded is not None:
+                cache.put(memo_key, encoded)
+
+        return result
 
     def copy(self):
         copy = Function(self.name, self.body_node, self.arg_names, self.support_chinese, self.father_call,
-                        self.closure)
+                        self.closure, self.politeness, self.politeness_enabled, self.memoize,
+                        self.cache_signature)
         copy.set_pos(self.start_pos, self.end_pos)
         return copy
 
@@ -428,7 +466,6 @@ class Class(BaseDataStructure):
 
     def copy(self):
         # 类是不可变的值，复制会把实例的 group 和符号表里的类变成两个对象，
-        # isinstance 就认不出来了，所以直接返回自己
         return self
 
     def __repr__(self):
@@ -491,6 +528,10 @@ class ClassInstance(BaseDataStructure):
 
 
 def stringify(value, parent_symbol):
+    # 打印/转文本才算观测，薛定谔值到这里才坍缩
+    if isinstance(value, Superposition):
+        value = value.collapse()
+
     # 实例定义了 toString 就让它决定自己的文本形式
     if isinstance(value, ClassInstance):
         owner, method = value.group.find_method("toString")
@@ -570,6 +611,46 @@ class BuiltinFunction(BaseFunction):
     def execute_run_cnkeyword(self, symbol):
         return self.execute_run(symbol)
     execute_run_cnkeyword.arg_names = ['filename']
+
+    def execute_set_cache(self, symbol):
+        enabled = symbol.get('enabled')
+        if not isinstance(enabled, Boolean) or enabled.value == "null":
+            actual = "null" if isinstance(enabled, Boolean) and enabled.value == "null" else type(enabled).__name__
+            raise exception.TypeErrorForFC(
+                self.start_pos, self.end_pos,
+                f"The argument 'enabled' must be 'Boolean', not '{actual}'")
+        enabled_value = enabled.value == "1"
+        cache.set_enabled(enabled_value)
+        return BaseNullCallBackButValue(Boolean(enabled_value))
+    execute_set_cache.arg_names = ['enabled']
+
+    def execute_set_cache_cnkeyword(self, symbol):
+        return self.execute_set_cache(symbol)
+    execute_set_cache_cnkeyword.arg_names = ['enabled']
+
+    def execute_set_cache_size(self, symbol):
+        size = symbol.get('size')
+        if not isinstance(size, Integer):
+            raise exception.TypeErrorForFC(
+                self.start_pos, self.end_pos,
+                f"The argument 'size' must be 'Integer', not '{type(size).__name__}'")
+        try:
+            size_value = int(size.value)
+        except ValueError:
+            raise exception.TypeErrorForFC(
+                self.start_pos, self.end_pos,
+                f"The argument 'size' must be an integer")
+        if size_value <= 0:
+            raise exception.ValueErrorForFC(
+                self.start_pos, self.end_pos,
+                "Cache size must be greater than 0")
+        cache.set_max_size(size_value)
+        return BaseNullCallBackButValue(Integer(size_value))
+    execute_set_cache_size.arg_names = ['size']
+
+    def execute_set_cache_size_cnkeyword(self, symbol):
+        return self.execute_set_cache_size(symbol)
+    execute_set_cache_size_cnkeyword.arg_names = ['size']
 
     def execute_Integer(self, symbol):
         try:
@@ -984,6 +1065,69 @@ class Dict(BaseDataStructure):
         return "{" + ", ".join(pairs) + "}"
 
 
+class Superposition(BaseDataStructure):
+    __slots__ = ("values", "collapsed")
+
+    def __init__(self, values):
+        super().__init__(self)
+        self.values = values
+        self.collapsed = None
+        self.start_pos = self.end_pos = None
+
+    def collapse(self):
+        if self.collapsed is None:
+            value = self.values[random.randrange(len(self.values))]
+            if isinstance(value, Superposition):
+                value = value.collapse()
+            self.collapsed = value
+        return self.collapsed
+
+    def is_true(self):
+        return self.collapse().is_true()
+
+    def sub_block(self, from_, to, step):
+        return self.collapse().sub_block(from_, to, step)
+
+    def add_to(self, other):
+        return self.collapse().add_to(other)
+
+    def sub_by(self, other):
+        return self.collapse().sub_by(other)
+
+    def mul_by(self, other):
+        return self.collapse().mul_by(other)
+
+    def div_by(self, other):
+        return self.collapse().div_by(other)
+
+    def pow_by(self, other):
+        return self.collapse().pow_by(other)
+
+    def mod_by(self, other):
+        return self.collapse().mod_by(other)
+
+    def eq_to(self, other):
+        return self.collapse().eq_to(other)
+
+    def ne_to(self, other):
+        return self.collapse().ne_to(other)
+
+    def gt_to(self, other):
+        return self.collapse().gt_to(other)
+
+    def lt_to(self, other):
+        return self.collapse().lt_to(other)
+
+    def gte_to(self, other):
+        return self.collapse().gte_to(other)
+
+    def lte_to(self, other):
+        return self.collapse().lte_to(other)
+
+    def __repr__(self):
+        return str(self.collapse())
+
+
 class Integer(BaseDataStructure):
     __slots__ = ("value",)
 
@@ -1368,6 +1512,12 @@ class Pointer(BaseDataStructure):
 
 class Interpreter:
     owner_class = None
+    # 0 普通，-1 调试（or else!），>=2 敬语优化
+    politeness = 0
+    # 本次运行是否启用礼貌优化；默认关闭
+    politeness_enabled = False
+    # 当前正在执行的礼貌语句档位；调试档要能传进被调函数
+    active_politeness = 0
     # 节点类型到 visit_* 函数的缓存，避免每个节点都拼字符串再 getattr
     _visitors = {}
 
@@ -1486,7 +1636,6 @@ class Interpreter:
         if suffix in (".eps", ".epsc"):
             names = [package]
         elif suffix == ".py":
-            # 本地不认 .py，Python 库只从 core/libs 里取
             names = []
         else:
             names = [package, package + ".eps", package + ".epsc"]
@@ -1517,7 +1666,6 @@ class Interpreter:
     @staticmethod
     def bind_imported_names(node, symbol, module_symbol, module_name):
         for name_token, alias_token in node.module_names:
-            # 只认模块自己那张表，别把内置函数当成导出的名字
             value = module_symbol.symbol_table.get(name_token.value)
             if value is None:
                 raise exception.NameErrorForFC(
@@ -1565,7 +1713,9 @@ class Interpreter:
             try:
                 if ast_node is not None:
                     try:
-                        Interpreter().visit(ast_node, module_symbol, support_chinese_module, None)
+                        module_interpreter = Interpreter()
+                        module_interpreter.politeness_enabled = self.politeness_enabled
+                        module_interpreter.visit(ast_node, module_symbol, support_chinese_module, None)
                     except (ReturnSignal, BreakSignal, ContinueSignal):
                         pass
                     except exception.BaseExceptionForFC as failure:
@@ -1578,6 +1728,23 @@ class Interpreter:
 
         self.bind_imported_names(node, symbol, module_symbol, module_name)
         return BaseNullCallBackButValue(None)
+
+    def visit_PolitenessNode(self, node, symbol, support_chinese, father_call):
+        if not self.politeness_enabled:
+            return self.visit(node.statement, symbol, support_chinese, father_call)
+
+        previous = self.politeness
+        previous_active = Interpreter.active_politeness
+        if node.level < 0:
+            self.politeness = -1
+        else:
+            self.politeness = max(previous, node.level)
+        Interpreter.active_politeness = self.politeness
+        try:
+            return self.visit(node.statement, symbol, support_chinese, father_call)
+        finally:
+            self.politeness = previous
+            Interpreter.active_politeness = previous_active
 
     def visit_IfNode(self, node, symbol, support_chinese, father_call):
         for condition, expression, should_return_null in node.cases:
@@ -1596,8 +1763,10 @@ class Interpreter:
         func_name = node.var_name_token.value if node.var_name_token else None
         body_node = node.body_node
         arg_names = [arg_name.value for arg_name in node.arg_name_tokens]
+        memoize, cache_signature = self.analyze_memoizable_function(func_name, arg_names, body_node)
         func_value = Function(func_name, body_node, arg_names, support_chinese, father_call,
-                              symbol if symbol.is_module else None
+                              symbol if symbol.is_module else None, self.politeness, self.politeness_enabled,
+                              memoize, cache_signature
                               ).set_pos(node.pos_start, node.pos_end)
 
         if node.var_name_token:
@@ -1620,10 +1789,14 @@ class Interpreter:
         abstract_names = set()
         for modifier, method_node in node.method_nodes:
             method_name = method_node.var_name_token.value
+            method_args = [arg_name.value for arg_name in method_node.arg_name_tokens]
+            memoize, cache_signature = self.analyze_memoizable_function(
+                method_name, method_args, method_node.body_node)
             function = Function(
                 method_name, method_node.body_node,
-                [arg_name.value for arg_name in method_node.arg_name_tokens],
-                support_chinese, father_call, symbol if symbol.is_module else None
+                method_args,
+                support_chinese, father_call, symbol if symbol.is_module else None,
+                self.politeness, self.politeness_enabled, memoize, cache_signature
             ).set_pos(method_node.pos_start, method_node.pos_end)
 
             if modifier == "static":
@@ -1784,6 +1957,518 @@ class Interpreter:
         return_value = value_to_call.execute(args, symbol)
         return return_value.set_pos(node.pos_start, node.pos_end)
 
+    def literal_integer(self, node):
+        if isinstance(node, parser.nodes.IntegerNode):
+            try:
+                return int(node.token.value)
+            except ValueError:
+                return None
+        if isinstance(node, parser.nodes.UnaryOperationNode) and \
+                node.operator_token.type == token.tokens.MINUS and \
+                isinstance(node.node, parser.nodes.IntegerNode):
+            try:
+                return -int(node.node.token.value)
+            except ValueError:
+                return None
+        return None
+
+    def loop_fold_info(self, node, symbol, start_value, end_value, step_value):
+        body = node.body_node
+        if isinstance(body, parser.nodes.ExecutableNode):
+            elements = body.element_nodes
+            if len(elements) != 1:
+                return None
+            statement = elements[0]
+        else:
+            statement = body
+
+        if not isinstance(statement, parser.nodes.VarAssignNode) or not statement.is_reassignment:
+            return None
+
+        name = statement.var_name_token.value
+        if name == node.var_name_token.value:
+            return None
+
+        expression = statement.var_value_node
+        if not isinstance(expression, parser.nodes.BinaryOperationNode):
+            return None
+        if expression.operator_token.type not in (token.tokens.PLUS, token.tokens.MINUS):
+            return None
+        if not isinstance(expression.left_node, parser.nodes.VarAccessNode) or \
+                expression.left_node.var_name_token.value != name:
+            return None
+
+        delta = self.literal_integer(expression.right_node)
+        if delta is None:
+            return None
+        if expression.operator_token.type == token.tokens.MINUS:
+            delta = -delta
+
+        current_value = symbol.get(name)
+        if not isinstance(current_value, Integer):
+            return None
+        try:
+            current = int(current_value.value)
+        except ValueError:
+            return None
+
+        start = int(start_value.value)
+        end = int(end_value.value)
+        step = int(step_value.value)
+        count = len(range(start, end + step, step))
+        final = current + delta * count
+        last = start + step * (count - 1) if count else None
+        key = (delta, start, end, step, current)
+        return name, key, final, last
+
+    def apply_loop_values(self, node, symbol, info, final, last):
+        symbol.set(info[0], Integer(final))
+        if last is not None:
+            symbol.set(node.var_name_token.value, Integer(last))
+
+    def apply_loop_fold(self, node, symbol, info):
+        self.apply_loop_values(node, symbol, info, info[2], info[3])
+
+    @staticmethod
+    def encode_cache_value(value):
+        if isinstance(value, Integer):
+            return ["i", value.value]
+        if isinstance(value, Float):
+            return ["f", value.value, value.prec]
+        if isinstance(value, String):
+            return ["s", value.value]
+        if isinstance(value, Boolean):
+            return ["b", value.value]
+        return None
+
+    @staticmethod
+    def decode_cache_value(data):
+        if not isinstance(data, list):
+            return None
+        kind = data[0] if data else None
+        try:
+            if kind == "i" and len(data) == 2:
+                return Integer(data[1])
+            if kind == "f" and len(data) == 3:
+                return Float(data[1], int(data[2]))
+            if kind == "s" and len(data) == 2:
+                return String(data[1])
+            if kind == "b" and len(data) == 2:
+                if data[1] == "1":
+                    return Boolean(True)
+                if data[1] == "0":
+                    return Boolean(False)
+                if data[1] == "null":
+                    return Boolean(None)
+        except (TypeError, ValueError):
+            return None
+        return None
+
+    def analyze_state(self, roots, exclude_name=None):
+        roles = {}
+        names = []
+        reads = set()
+        writes = set()
+
+        def role(name):
+            if name not in roles:
+                roles[name] = len(names)
+                names.append(name)
+            return roles[name]
+
+        def visit(current):
+            if isinstance(current, parser.nodes.VarAccessNode):
+                name = current.var_name_token.value
+                reads.add(name)
+                return ["v", role(name)]
+
+            if isinstance(current, parser.nodes.VarAssignNode):
+                name = current.var_name_token.value
+                writes.add(name)
+                value = visit(current.var_value_node)
+                if value is None:
+                    return None
+                return ["set", role(name), current.is_reassignment, value]
+
+            if isinstance(current, parser.nodes.BinaryOperationNode):
+                left = visit(current.left_node)
+                right = visit(current.right_node)
+                if left is None or right is None:
+                    return None
+                return ["bin", current.operator_token.type, left, right]
+
+            if isinstance(current, parser.nodes.UnaryOperationNode):
+                value = visit(current.node)
+                if value is None:
+                    return None
+                return ["un", current.operator_token.type, value]
+
+            if isinstance(current, parser.nodes.IfNode):
+                cases = []
+                for condition, body, should_return_null in current.cases:
+                    condition_signature = visit(condition)
+                    body_signature = visit(body)
+                    if condition_signature is None or body_signature is None:
+                        return None
+                    cases.append([condition_signature, body_signature, bool(should_return_null)])
+
+                else_signature = None
+                if current.else_case is not None:
+                    body, should_return_null = current.else_case
+                    body_signature = visit(body)
+                    if body_signature is None:
+                        return None
+                    else_signature = [body_signature, bool(should_return_null)]
+                return ["if", cases, else_signature]
+
+            if isinstance(current, parser.nodes.ForNode):
+                name = current.var_name_token.value
+                writes.add(name)
+                loop_role = role(name)
+                start = visit(current.start_value_node)
+                end = visit(current.end_value_node)
+                step = visit(current.step_value_node) if current.step_value_node is not None else None
+                body = visit(current.body_node)
+                if start is None or end is None or body is None:
+                    return None
+                return ["for", loop_role, start, end, step, body]
+
+            if isinstance(current, parser.nodes.WhileNode):
+                condition = visit(current.condition_node)
+                body = visit(current.body_node)
+                if condition is None or body is None:
+                    return None
+                return ["while", condition, body]
+
+            if isinstance(current, parser.nodes.ExecutableNode):
+                elements = []
+                for element in current.element_nodes:
+                    signature = visit(element)
+                    if signature is None:
+                        return None
+                    elements.append(signature)
+                return ["block", elements]
+
+            if isinstance(current, parser.nodes.IntegerNode):
+                return ["int", current.token.value]
+            if isinstance(current, parser.nodes.FloatNode):
+                return ["float", current.token.value, current.prec]
+            if isinstance(current, parser.nodes.StringNode):
+                return ["str", current.token.value]
+            if isinstance(current, parser.nodes.BooleanNode):
+                return ["bool", current.boolean]
+            return None
+
+        signatures = []
+        for root in roots:
+            signature = visit(root)
+            if signature is None:
+                return None
+            signatures.append(signature)
+
+        if exclude_name is not None and exclude_name in writes:
+            return None
+
+        ordered_names = [names[index] for index in sorted(roles.values())]
+        read_names = [name for name in ordered_names if name in reads and name != exclude_name]
+        write_names = [name for name in ordered_names if name in writes]
+        text = json.dumps(signatures, ensure_ascii=False, separators=(",", ":"))
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        return digest, read_names, write_names
+
+    def analyze_loop_state(self, node):
+        return self.analyze_state([node.body_node], node.var_name_token.value)
+
+    def analyze_while_state(self, node):
+        return self.analyze_state([node.condition_node, node.body_node])
+
+    def analyze_memoizable_function(self, func_name, arg_names, body_node):
+        if not func_name:
+            return False, None
+
+        params = set(arg_names)
+        locals_ = set(arg_names)
+        accesses = set()
+
+        def collect(current):
+            if isinstance(current, parser.nodes.VarAssignNode):
+                locals_.add(current.var_name_token.value)
+                collect(current.var_value_node)
+            elif isinstance(current, parser.nodes.ForNode):
+                locals_.add(current.var_name_token.value)
+                collect(current.start_value_node)
+                collect(current.end_value_node)
+                if current.step_value_node is not None:
+                    collect(current.step_value_node)
+                collect(current.body_node)
+            elif isinstance(current, parser.nodes.WhileNode):
+                collect(current.condition_node)
+                collect(current.body_node)
+            elif isinstance(current, parser.nodes.IfNode):
+                for condition, body, _ in current.cases:
+                    collect(condition)
+                    collect(body)
+                if current.else_case is not None:
+                    collect(current.else_case[0])
+            elif isinstance(current, parser.nodes.ExecutableNode):
+                for element in current.element_nodes:
+                    collect(element)
+            elif isinstance(current, parser.nodes.FunctionCallNode):
+                for arg in current.arg_nodes:
+                    collect(arg)
+            elif isinstance(current, parser.nodes.ReturnNode):
+                if current.node_to_return is not None:
+                    collect(current.node_to_return)
+            elif isinstance(current, parser.nodes.VarAccessNode):
+                accesses.add(current.var_name_token.value)
+            elif isinstance(current, parser.nodes.BinaryOperationNode):
+                collect(current.left_node)
+                collect(current.right_node)
+            elif isinstance(current, parser.nodes.UnaryOperationNode):
+                collect(current.node)
+
+        collect(body_node)
+        allowed = params | locals_ | {func_name}
+        if any(name not in allowed for name in accesses):
+            return False, None
+
+        def check_assigned(current, assigned):
+            if isinstance(current, parser.nodes.VarAccessNode):
+                name = current.var_name_token.value
+                return name in assigned or name == func_name
+
+            if isinstance(current, parser.nodes.VarAssignNode):
+                if not check_assigned(current.var_value_node, assigned):
+                    return False
+                assigned.add(current.var_name_token.value)
+                return True
+
+            if isinstance(current, parser.nodes.BinaryOperationNode):
+                return check_assigned(current.left_node, assigned) and \
+                    check_assigned(current.right_node, assigned)
+
+            if isinstance(current, parser.nodes.UnaryOperationNode):
+                return check_assigned(current.node, assigned)
+
+            if isinstance(current, parser.nodes.IfNode):
+                for condition, body, _ in current.cases:
+                    if not check_assigned(condition, assigned):
+                        return False
+                    if not check_assigned(body, set(assigned)):
+                        return False
+                if current.else_case is not None and \
+                        not check_assigned(current.else_case[0], set(assigned)):
+                    return False
+                return True
+
+            if isinstance(current, parser.nodes.WhileNode):
+                return check_assigned(current.condition_node, assigned) and \
+                    check_assigned(current.body_node, set(assigned))
+
+            if isinstance(current, parser.nodes.ForNode):
+                if not check_assigned(current.start_value_node, assigned):
+                    return False
+                if not check_assigned(current.end_value_node, assigned):
+                    return False
+                if current.step_value_node is not None and \
+                        not check_assigned(current.step_value_node, assigned):
+                    return False
+                body_assigned = set(assigned)
+                body_assigned.add(current.var_name_token.value)
+                return check_assigned(current.body_node, body_assigned)
+
+            if isinstance(current, parser.nodes.ExecutableNode):
+                for element in current.element_nodes:
+                    if not check_assigned(element, assigned):
+                        return False
+                return True
+
+            if isinstance(current, parser.nodes.ReturnNode):
+                return current.node_to_return is None or \
+                    check_assigned(current.node_to_return, assigned)
+
+            if isinstance(current, parser.nodes.FunctionCallNode):
+                callee = current.node_to_call
+                if not isinstance(callee, parser.nodes.VarAccessNode) or \
+                        callee.var_name_token.value != func_name:
+                    return False
+                return all(check_assigned(arg, assigned) for arg in current.arg_nodes)
+
+            if isinstance(current, (parser.nodes.BreakNode, parser.nodes.ContinueNode)):
+                return True
+            if isinstance(current, (parser.nodes.IntegerNode, parser.nodes.FloatNode,
+                                    parser.nodes.StringNode, parser.nodes.BooleanNode)):
+                return True
+            return False
+
+        if not check_assigned(body_node, set(params)):
+            return False, None
+
+        def visit(current):
+            if isinstance(current, parser.nodes.VarAccessNode):
+                return ["v", current.var_name_token.value]
+
+            if isinstance(current, parser.nodes.VarAssignNode):
+                value = visit(current.var_value_node)
+                if value is None:
+                    return None
+                return ["set", current.var_name_token.value, current.is_reassignment, value]
+
+            if isinstance(current, parser.nodes.BinaryOperationNode):
+                left = visit(current.left_node)
+                right = visit(current.right_node)
+                if left is None or right is None:
+                    return None
+                return ["bin", current.operator_token.type, left, right]
+
+            if isinstance(current, parser.nodes.UnaryOperationNode):
+                value = visit(current.node)
+                if value is None:
+                    return None
+                return ["un", current.operator_token.type, value]
+
+            if isinstance(current, parser.nodes.IfNode):
+                cases = []
+                for condition, body, should_return_null in current.cases:
+                    condition_signature = visit(condition)
+                    body_signature = visit(body)
+                    if condition_signature is None or body_signature is None:
+                        return None
+                    cases.append([condition_signature, body_signature, bool(should_return_null)])
+                else_signature = None
+                if current.else_case is not None:
+                    body, should_return_null = current.else_case
+                    body_signature = visit(body)
+                    if body_signature is None:
+                        return None
+                    else_signature = [body_signature, bool(should_return_null)]
+                return ["if", cases, else_signature]
+
+            if isinstance(current, parser.nodes.WhileNode):
+                condition = visit(current.condition_node)
+                body = visit(current.body_node)
+                if condition is None or body is None:
+                    return None
+                return ["while", condition, body]
+
+            if isinstance(current, parser.nodes.ForNode):
+                start = visit(current.start_value_node)
+                end = visit(current.end_value_node)
+                step = visit(current.step_value_node) if current.step_value_node is not None else None
+                body = visit(current.body_node)
+                if start is None or end is None or body is None:
+                    return None
+                return ["for", current.var_name_token.value, start, end, step, body]
+
+            if isinstance(current, parser.nodes.ExecutableNode):
+                elements = []
+                for element in current.element_nodes:
+                    signature = visit(element)
+                    if signature is None:
+                        return None
+                    elements.append(signature)
+                return ["block", elements]
+
+            if isinstance(current, parser.nodes.ReturnNode):
+                value = visit(current.node_to_return) if current.node_to_return is not None else None
+                if current.node_to_return is not None and value is None:
+                    return None
+                return ["return", value]
+
+            if isinstance(current, parser.nodes.FunctionCallNode):
+                callee = current.node_to_call
+                if not isinstance(callee, parser.nodes.VarAccessNode) or \
+                        callee.var_name_token.value != func_name:
+                    return None
+                args = []
+                for arg in current.arg_nodes:
+                    signature = visit(arg)
+                    if signature is None:
+                        return None
+                    args.append(signature)
+                return ["call", args]
+
+            if isinstance(current, parser.nodes.BreakNode):
+                return ["break"]
+            if isinstance(current, parser.nodes.ContinueNode):
+                return ["continue"]
+            if isinstance(current, parser.nodes.IntegerNode):
+                return ["int", current.token.value]
+            if isinstance(current, parser.nodes.FloatNode):
+                return ["float", current.token.value, current.prec]
+            if isinstance(current, parser.nodes.StringNode):
+                return ["str", current.token.value]
+            if isinstance(current, parser.nodes.BooleanNode):
+                return ["bool", current.boolean]
+            return None
+
+        signature = visit(body_node)
+        if signature is None:
+            return False, None
+
+        payload = ["fn", func_name, list(arg_names), signature]
+        text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        return True, digest
+
+    def apply_state_writes(self, symbol, analysis, cached):
+        if not isinstance(cached, dict):
+            return False
+        writes = cached.get("writes")
+        if not isinstance(writes, list) or len(writes) != len(analysis[2]):
+            return False
+
+        values = []
+        for item in writes:
+            value = self.decode_cache_value(item)
+            if value is None:
+                return False
+            values.append(value)
+
+        for name, value in zip(analysis[2], values):
+            symbol.set(name, value)
+        return True
+
+    def apply_state_cache(self, node, symbol, analysis, cached):
+        if not self.apply_state_writes(symbol, analysis, cached):
+            return False
+
+        last_data = cached.get("last")
+        last = None
+        if last_data is not None:
+            last = self.decode_cache_value(last_data)
+            if last is None:
+                return False
+
+        if last is not None:
+            symbol.set(node.var_name_token.value, last)
+        return True
+
+    def encode_state_writes(self, symbol, analysis):
+        writes = []
+        for name in analysis[2]:
+            encoded = self.encode_cache_value(symbol.get(name))
+            if encoded is None:
+                return None
+            writes.append(encoded)
+        return writes
+
+    def store_state_cache(self, symbol, analysis, key, start, end, step):
+        writes = self.encode_state_writes(symbol, analysis)
+        if writes is None:
+            return
+
+        count = len(range(start, end + step, step))
+        last = None
+        if count:
+            last = self.encode_cache_value(Integer(start + step * (count - 1)))
+        cache.put(key, {"writes": writes, "last": last})
+
+    def store_while_state_cache(self, symbol, analysis, key):
+        writes = self.encode_state_writes(symbol, analysis)
+        if writes is not None:
+            cache.put(key, {"writes": writes})
+
     def visit_ForNode(self, node, symbol, support_chinese, father_call):
         var_name = node.var_name_token.value
         start_value = self.visit(node.start_value_node, symbol, support_chinese, father_call)
@@ -1811,6 +2496,52 @@ class Interpreter:
         else:
             step_value = Integer(1)
 
+        info = None
+        if self.politeness >= 0:
+            info = self.loop_fold_info(node, symbol, start_value, end_value, step_value)
+            if info is not None:
+                cache_key = cache.loop_key(*info[1])
+                cached = cache.get(cache_key)
+                if isinstance(cached, list) and len(cached) == 2 and \
+                        isinstance(cached[0], int) and \
+                        (cached[1] is None or isinstance(cached[1], int)):
+                    self.apply_loop_values(node, symbol, info, cached[0], cached[1])
+                    return BaseNullCallBackButValue(None)
+
+                if self.politeness >= 2:
+                    self.apply_loop_fold(node, symbol, info)
+                    cache.put(cache_key, [info[2], info[3]])
+                    return BaseNullCallBackButValue(None)
+
+                cached = node.fold_cache.get(info[1])
+                if cached is not None:
+                    self.apply_loop_values(node, symbol, info, cached[0], cached[1])
+                    cache.put(cache_key, [cached[0], cached[1]])
+                    return BaseNullCallBackButValue(None)
+
+        state = None
+        state_key = None
+        if info is None and self.politeness >= 0 and cache.ENABLED:
+            if node.state_cache_info is None:
+                node.state_cache_info = self.analyze_loop_state(node) or False
+            state = node.state_cache_info or None
+            if state is not None:
+                reads = []
+                for name in state[1]:
+                    encoded = self.encode_cache_value(symbol.get(name))
+                    if encoded is None:
+                        reads = None
+                        break
+                    reads.append(encoded)
+
+                if reads is not None:
+                    state_key = cache.state_key(
+                        state[0], int(start_value.value), int(end_value.value),
+                        int(step_value.value), reads)
+                    cached = cache.get(state_key)
+                    if self.apply_state_cache(node, symbol, state, cached):
+                        return BaseNullCallBackButValue(None)
+
         for i in range(int(start_value.value), int(end_value.value) + int(step_value.value),
                        int(step_value.value)):
             symbol.set(var_name, Integer(i))
@@ -1821,9 +2552,38 @@ class Interpreter:
             except BreakSignal:
                 break
 
+        if info is not None:
+            node.fold_cache[info[1]] = (info[2], info[3])
+            cache.put(cache.loop_key(*info[1]), [info[2], info[3]])
+
+        if state is not None and state_key is not None:
+            self.store_state_cache(
+                symbol, state, state_key,
+                int(start_value.value), int(end_value.value), int(step_value.value))
+
         return BaseNullCallBackButValue(None)
 
     def visit_WhileNode(self, node, symbol, support_chinese, father_call):
+        state = None
+        state_key = None
+        if self.politeness >= 0 and cache.ENABLED:
+            if node.state_cache_info is None:
+                node.state_cache_info = self.analyze_while_state(node) or False
+            state = node.state_cache_info or None
+            if state is not None:
+                reads = []
+                for name in state[1]:
+                    encoded = self.encode_cache_value(symbol.get(name))
+                    if encoded is None:
+                        reads = None
+                        break
+                    reads.append(encoded)
+
+                if reads is not None:
+                    state_key = cache.while_key(state[0], reads)
+                    if self.apply_state_writes(symbol, state, cache.get(state_key)):
+                        return BaseNullCallBackButValue(None)
+
         while True:
             if not self.visit(node.condition_node, symbol, support_chinese, father_call).is_true():
                 break
@@ -1834,6 +2594,9 @@ class Interpreter:
                 continue
             except BreakSignal:
                 break
+
+        if state is not None and state_key is not None:
+            self.store_while_state_cache(symbol, state, state_key)
 
         return BaseNullCallBackButValue(None)
 
@@ -1917,8 +2680,19 @@ class Interpreter:
 
         return result.set_pos(node.pos_start, node.pos_end)
 
+    def visit_SuperpositionNode(self, node, symbol, support_chinese, father_call):
+        values = []
+        for value_node in node.values:
+            value = self.visit(value_node, symbol, support_chinese, father_call)
+            if isinstance(value, BaseNullCallBackButValue):
+                value = value.copy_value
+            values.append(value)
+        return Superposition(values).set_pos(node.pos_start, node.pos_end)
+
     def visit_BinaryOperationNode(self, node, symbol, support_chinese, father_call):
         left = self.visit(node.left_node, symbol, support_chinese, father_call)
+        if isinstance(left, Superposition):
+            left = left.collapse()
 
         # and / or 先看左边，结果定得下来就不算右边
         if node.operator_token.type == token.tokens.AND and not left.is_true():
@@ -1927,6 +2701,8 @@ class Interpreter:
             return Boolean(True).set_pos(node.pos_start, node.pos_end)
 
         right = self.visit(node.right_node, symbol, support_chinese, father_call)
+        if isinstance(right, Superposition):
+            right = right.collapse()
 
         if node.operator_token.type in (token.tokens.AND, token.tokens.OR):
             return Boolean(right.is_true()).set_pos(node.pos_start, node.pos_end)
@@ -1965,12 +2741,18 @@ class Interpreter:
     def visit_UnaryOperationNode(self, node, symbol, support_chinese, father_call):
         if node.operator_token.type == token.tokens.MINUS:
             number = self.visit(node.node, symbol, support_chinese, father_call)
+            if isinstance(number, Superposition):
+                number = number.collapse()
             number, error = number.mul_by(Integer(-1))
         elif node.operator_token.type == token.tokens.NOT:
             number = self.visit(node.node, symbol, support_chinese, father_call)
+            if isinstance(number, Superposition):
+                number = number.collapse()
             number, error = Boolean(not number.is_true()), None
         else:
             number = self.visit(node.node, symbol, support_chinese, father_call)
+            if isinstance(number, Superposition):
+                number = number.collapse()
             number, error = number.mul_by(Integer(1))
 
         if error is not None:
@@ -1986,6 +2768,9 @@ class Interpreter:
     def visit_ReturnNode(self, node, symbol, support_chinese, father_call):
         if node.node_to_return:
             value = self.visit(node.node_to_return, symbol, support_chinese, father_call)
+            # 返回值也是一次观测
+            if isinstance(value, Superposition):
+                value = value.collapse()
         else:
             value = Boolean(None)
 
@@ -2010,6 +2795,10 @@ BuiltinFunction.readline_cnkeyword =BuiltinFunction("readline_cnkeyword")
 BuiltinFunction.output_cnkeyword = BuiltinFunction("output_cnkeyword")
 BuiltinFunction.run = BuiltinFunction("run")
 BuiltinFunction.run_cnkeyword = BuiltinFunction("run_cnkeyword")
+BuiltinFunction.set_cache = BuiltinFunction("set_cache")
+BuiltinFunction.set_cache_cnkeyword = BuiltinFunction("set_cache_cnkeyword")
+BuiltinFunction.set_cache_size = BuiltinFunction("set_cache_size")
+BuiltinFunction.set_cache_size_cnkeyword = BuiltinFunction("set_cache_size_cnkeyword")
 BuiltinFunction.Integer = BuiltinFunction("Integer")
 BuiltinFunction.Integer_cnkeyword = BuiltinFunction("Integer_cnkeyword")
 BuiltinFunction.Float = BuiltinFunction("Float")
@@ -2028,6 +2817,10 @@ SymbolTable_.set("readline", BuiltinFunction.readline)
 SymbolTable_.set("输入", BuiltinFunction.readline_cnkeyword)
 SymbolTable_.set("run", BuiltinFunction.run)
 SymbolTable_.set("运行", BuiltinFunction.run_cnkeyword)
+SymbolTable_.set("set_cache", BuiltinFunction.set_cache)
+SymbolTable_.set("设置缓存", BuiltinFunction.set_cache_cnkeyword)
+SymbolTable_.set("set_cache_size", BuiltinFunction.set_cache_size)
+SymbolTable_.set("设置缓存大小", BuiltinFunction.set_cache_size_cnkeyword)
 SymbolTable_.set("Integer", BuiltinFunction.Integer)
 SymbolTable_.set("整数", BuiltinFunction.Integer_cnkeyword)
 SymbolTable_.set("Float", BuiltinFunction.Float)
@@ -2041,8 +2834,15 @@ SymbolTable_.set("内存", BuiltinFunction.memory_cnkeyword)
 
 
 def run(syntax_: str, support_chinese_keyword: bool,
-              quote_file: str, quote_module: str, symbol=SymbolTable_
+              quote_file: str, quote_module: str, symbol=SymbolTable_,
+              politeness_enabled=None
         ) -> RuntimeResult | exception.BaseExceptionForFC:
+    # Float 运算会留下全局 Decimal 精度，下一次运行从默认精度重新开始
+    decimal.getcontext().prec = 28
+
+    if politeness_enabled is None:
+        politeness_enabled = POLITENESS_ENABLED
+
     error, tokens = token.Lexer(syntax_, support_chinese_keyword, quote_file, quote_module).make_token()
 
     if len(tokens) == 1: return RuntimeResult().success(BaseNullCallBackButValue(None))
@@ -2053,7 +2853,9 @@ def run(syntax_: str, support_chinese_keyword: bool,
     if ast.error: return ast.error
 
     try:
-        value = Interpreter().visit(ast.node, symbol, support_chinese_keyword, None)
+        interpreter_ = Interpreter()
+        interpreter_.politeness_enabled = bool(politeness_enabled)
+        value = interpreter_.visit(ast.node, symbol, support_chinese_keyword, None)
     except exception.BaseExceptionForFC as failure:
         return failure
     except (ReturnSignal, BreakSignal, ContinueSignal):

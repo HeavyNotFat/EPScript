@@ -4,7 +4,7 @@
 
 EPScript 是用纯 Python 实现的小型脚本语言，分为三段：手写的词法分析、递归下降的语法分析，以及遍历 AST 的求值器。整条流水线都在 `core/` 下，只用到标准库，所以不用安装，也没有依赖要管。
 
-语法刻意保持在基础范围内：值、算术、逻辑运算、`if`、`for`、`while`、函数、类、数组、字典、字符串、跨文件导入与内置库、指针与内存，再加七个内置函数。比较特别的一点是，每个关键字和每种括号除了 ASCII 写法之外还有一个中文写法，两种写法共用同一套语法分析。用中文方言写的文件以 `.epsc` 结尾，用 ASCII 方言的以 `.eps` 结尾。`core/libs` 里放着随解释器发布的库，Python 写的库通过 `core/bridge` 兼容层接进来。
+语法刻意保持在基础范围内：值、算术、逻辑运算、`if`、`for`、`while`、函数、类、数组、字典、字符串、跨文件导入与内置库、指针与内存、礼貌标记（默认关闭）与薛定谔值，再加十个内置函数。比较特别的一点是，每个关键字和每种括号除了 ASCII 写法之外还有一个中文写法，两种写法共用同一套语法分析。用中文方言写的文件以 `.epsc` 结尾，用 ASCII 方言的以 `.eps` 结尾。`core/libs` 里放着随解释器发布的库，Python 写的库通过 `core/bridge` 兼容层接进来。
 
 ```eps
 function fib(n) {
@@ -98,6 +98,10 @@ result = EPScript.core.interpret(source, False, path, "<module>")
 | [`20_pointer.eps`](examples/20_pointer.eps) | `@` / `$` 和 `memory()`，读写变量和内存格 |
 | [`21_linked_list.eps`](examples/21_linked_list.eps) | 用 `memory(2)` 做节点、指针做 next 的链表 |
 | [`22_dict.eps`](examples/22_dict.eps) | 字典的字面量、读写、方法和类字段里的字典 |
+| [`23_polite.eps`](examples/23_polite.eps) | 礼貌标记控制计数循环的折叠档位（默认关闭，需开启） |
+| [`24_schrodinger.eps`](examples/24_schrodinger.eps) | `?(...)` 的叠加、坍缩和返回 |
+| [`25_cache.eps`](examples/25_cache.eps) | `set_cache` 开关、纯循环状态缓存和不同代码复用 |
+| [`26_lru.eps`](examples/26_lru.eps) | 纯函数自动缓存、LRU 上限和递归 fib |
 | [`mathlib.eps`](examples/mathlib.eps) | 上面两个例子导入的模块 |
 
 ## IDLE
@@ -151,6 +155,7 @@ var a = 1; var b = 2; output(a + b)
 | Null | `null` | 一条不产生值的语句也会得到它 |
 | Array | `[1, "two", [3]]`、`[]` | 元素类型可以混在一起 |
 | Dict | `{"a": 1}`、`{}` | 键必须是 String，保留插入顺序 |
+| Superposition | `?(1, 2)`、`？(1，2)` | 未观测时保持多个候选，观测时坍缩成一个 |
 
 ## 变量
 
@@ -628,6 +633,169 @@ output($(block + 1))
 
 示例是 [`20_pointer.eps`](examples/20_pointer.eps)，输出 `10`、`42`、`a`、`b`。用这套东西写的链表在 [`21_linked_list.eps`](examples/21_linked_list.eps)：每个节点占两格内存，`$(node + 1)` 存下一个节点。
 
+## 礼貌优化
+
+礼貌优化默认关闭。先打开开关：
+
+```python
+import core
+core.set_politeness(True)   # True 开启，False 关闭
+```
+
+也可以按次传：`core.interpret(..., politeness_enabled=True)`、`interpreter.run(..., politeness_enabled=True)`、`EPScript.run(code, politeness_enabled=True)`。开关本身是 `core.interpreter.POLITENESS_ENABLED`，默认 `False`，`set_politeness` 改的就是它。
+
+打开后，语句前面可以堆敬语词，解释器会把这段代码的优化档位调高：
+
+```eps
+please var note = "普通"
+
+could you please kindly function count(n) {
+    var total = 0
+    for i from 1 to n {
+        total = total + 1
+    }
+    return total
+}
+```
+
+语句后面写 `or else!` 会把这段代码打回调试档：
+
+```eps
+var total = 0
+for i from 1 to 100 {
+    total = total + 1
+} or else!
+```
+
+敬语词是 `could`、`you`、`please`、`kindly`，中文对应 `能否`、`您`、`请`、`恳请`。连续写几个就算几级：
+
+| 写法 | 档位 | 效果 |
+|:--|:--|:--|
+| `please` / `请` | 1 | 普通代码 |
+| 两个及以上敬语词 | >=2 | 优化档，简单计数循环直接折叠 |
+| `or else!` / `或者 否则！` | -1 | 调试档，不折叠也不缓存 |
+
+函数定义前的敬语会存进函数里，之后调用这个函数时函数体沿用同一档位。`or else!` 会跟着这次调用走进被调函数，函数里的计数循环也不优化。具体折叠规则见下一节。
+
+开关关闭时，`please`、`could you please kindly` 和 `or else!` 仍然能解析，但全部按普通档位执行；上面的档位效果只在开启后生效。关闭礼貌优化不影响普通计数循环自己的缓存。
+
+## 薛定谔值
+
+`?(...)` 生成一个同时装着多个候选的值：
+
+```eps
+var x = ?(1, 2, 3)
+
+output(x)        # 1、2、3 里的一个
+output(x)        # 和上一行相同，已经坍缩了
+
+var y = x + 100  # 算术运算也是观测
+output(y)
+
+function pick() {
+    return ?("red", "green", "blue")
+}
+
+output(pick())   # return 时坍缩
+```
+
+- 赋值、传参不观测，值保持叠加态；打印、`String()`、算术、比较、`if` / `while` 条件、`return` 才会触发坍缩
+- 坍缩后固定成选中的值，之后多次观测结果一致
+- 候选值是随机选的，没有概率权重；嵌套的叠加值会递归坍缩
+- 中文模式写 `？（1，2）`
+- 语言用 `var` 声明，没有 `let`
+
+## 速率优化
+
+解释器会识别一种很窄的计数循环：循环体只有 `x = x + 常量` 或 `x = x - 常量`，边界和步长最终都是整数。满足条件时直接算最终值，不再一轮轮跑：
+
+```eps
+var x = 0
+for i from 0 to 10000 {
+    x = x + 1
+}
+output(x)   # 10001
+```
+
+普通代码第一次遇到这种循环仍会正常跑一遍，然后把 `(起点, 终点, 步长, 初值)` 对应的结果记在循环节点上；之后同一个循环用同样参数再执行时直接套用缓存。函数被反复调用时最明显。
+
+更一般地，如果循环体只由标量变量、字面量、算术/逻辑运算、赋值、`if`、`while`、嵌套 `for` 组成，解释器会缓存**整段循环的最终状态**：所有被写变量和循环变量的最后值，加上进入循环前所有被读变量的值。循环结构、边界和输入值都相同时，直接把最终状态恢复回去，所有迭代一起跳过：
+
+```eps
+function sum(n) {
+    var total = 0
+    for i from 1 to n {
+        total = total + i
+    }
+    return total
+}
+
+output(sum(1000))   # 500500
+output(sum(1000))   # 直接读缓存
+```
+
+这种状态缓存按结构归一化变量名，所以不同文件里变量名不同、但循环形状相同的代码也能共用。`for` 和独立的 `while` 都走这套缓存；`while` 的条件也必须满足同样的纯表达式限制。
+
+开关打开后，`could you please kindly` 这类优化档不等第一遍，直接按公式折叠；`or else!` 调试档不折叠也不缓存。
+
+限制：
+
+- 累加折叠只认 `x = x + 常量` / `x = x - 常量`，且 `x` 不能是循环变量本身
+- 状态缓存只收标量读写，循环体里不能出现函数调用、`output`、字段、下标、数组/字典、指针、导入、`break`、`continue`、`return`
+- 循环体里的 `while`、`if` 和嵌套 `for` 可以，只要条件和分支本身也满足上面的限制
+- 初值必须是整数；边界和步长算完也必须是整数
+- 循环变量在循环后的值会按最后一次迭代补上
+
+注意 `for i from 1 to 10000` 在当前语义下是 10000 次，`x` 从 0 开始得到 10000；上面的例子从 0 到 10000 才是 10001。
+
+## 函数缓存
+
+纯函数会自动按参数缓存返回值，效果类似 `lru_cache`：
+
+```eps
+function fib(n) {
+    if (n < 2) {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+
+output(fib(30))   # 832040
+output(fib(30))   # 直接取缓存
+```
+
+- 自动识别：只读参数和局部变量，不读外部变量；不调用其他函数，只允许递归自己
+- 函数体里不能有 `output`、`readline`、`run`、字段、下标、数组/字典、指针、导入、类定义
+- 参数和返回值必须是标量（整数/小数/字符串/布尔/null），否则这次调用跳过缓存
+- 函数键是 `(函数名, 参数名, 函数体结构, 参数值)`，所以同样的纯函数跨文件、跨进程也能命中
+- 函数缓存和循环状态缓存共用同一个 LRU 缓存文件，跨进程有效
+- 默认最多 4096 条，`set_cache_size(n)` 改上限；`set_cache(false)` 整体关闭
+
+## 离线缓存
+
+离线缓存默认开启；需要关闭时在脚本里写 `set_cache(false)`，`set_cache(true)` 可以重新打开：
+
+```eps
+var total = 0
+for i from 1 to 1000 {
+    total = total + i
+}
+output(total)   # 500500
+
+set_cache(false)
+```
+
+- 缓存文件默认是运行目录下的 `.epscript_cache.json`，可用环境变量 `EPSCRIPT_CACHE_PATH` 改路径
+- 默认启用时，第一次用到缓存会把文件读进内存，之后命中的循环直接套结果
+- 缓存是 LRU：默认最多 4096 条，命中会刷新顺序，超限淘汰最久没用的；`set_cache_size(n)` 可改
+- 累加折叠的键是 `(增量, 起点, 终点, 步长, 初值)`
+- 纯循环状态缓存中，`for` 的键是 `(循环体结构, 起点, 终点, 步长, 读变量初值)`，`while` 的键是 `(条件和循环体结构, 读变量初值)`；变量名会归一化
+- 两种键都不包含变量名和文件名，所以不同代码、不同变量名只要计算相同就能复用
+- 服务速率优化认得的累加折叠和纯循环状态缓存
+- `set_cache(false)` 只停止读写，不删除已有文件；开关是进程级的，脚本结束不会自动关，需要时自己再关一次
+- 写入用临时文件替换；版本不对或内容坏掉会被忽略，不会弄挂脚本
+- 目录不可写等错误不会中断脚本，缓存只是不生效
+
 ## 内置函数
 
 | 名称 | 中文 | 调用 | 说明 |
@@ -640,6 +808,8 @@ output($(block + 1))
 | `isinstance` | `属于` | `isinstance(value, Class)` | 值是那个类或其子类的实例时为真 |
 | `run` | `运行` | `run("file.eps")` | 运行另一个文件，`.epsc` 会启用中文关键字 |
 | `memory` | `内存` | `memory(size)` | 分配 size 格内存，返回指向第一格的指针 |
+| `set_cache` | `设置缓存` | `set_cache(true/false)` | 开关硬盘缓存，默认开启 |
+| `set_cache_size` | `设置缓存大小` | `set_cache_size(size)` | 设置 LRU 最多保留条数，默认 4096 |
 
 用 `run` 加载的文件能读到调用方已有的变量，但它自己声明的变量留在文件内部。
 
@@ -758,6 +928,10 @@ print(script.call("describe", "EPScript"))    # hello, EPScript
 | `and` | `并且` | 逻辑与，也可写 `&` |
 | `or` | `或者` | 逻辑或，也可写 `\|` |
 | `not` | `非` | 逻辑非，也可写 `!` |
+| `could` | `能否` | 敬语词，见“礼貌优化” |
+| `you` | `您` | 敬语词，见“礼貌优化” |
+| `please` | `请` | 敬语词，见“礼貌优化” |
+| `kindly` | `恳请` | 敬语词，见“礼貌优化” |
 
 标点是一一对应的：
 
@@ -770,7 +944,7 @@ print(script.call("describe", "EPScript"))    # hello, EPScript
 | `"` | `“` `”` | `'` | `‘` `’` |
 | `!` | `！` |  |  |
 
-`=`、`+`、`-`、`*`、`/`、`%`、`&`、`|` 这类运算符两种模式下都保持 ASCII。`。` 就是成员访问的点，`甲。添加（1）` 是 `a.append(1)` 的中文写法。
+`=`、`+`、`-`、`*`、`/`、`%`、`&`、`|` 这类运算符两种模式下都保持 ASCII。`。` 就是成员访问的点，`甲。添加（1）` 是 `a.append(1)` 的中文写法。`?` 在两种模式下都写作 `?`，中文模式也接受全角 `？`，例如 `？（1，2）`。
 
 下面的例子是 `examples/09_factorial.epsc`，输出 `1! = 1` 到 `5! = 120`。
 
@@ -823,6 +997,7 @@ EPScript/
 │   ├── token/             词法分析器、记号类型、关键字表
 │   ├── parser/            递归下降语法分析与 AST 节点
 │   ├── interpreter/       求值器、值类型、内置函数
+│   ├── cache.py           速率优化的硬盘缓存
 │   ├── bridge/            Python 兼容层
 │   ├── libs/              内置库（EPScript 与 Python）
 │   └── exception/         错误类和报错渲染
@@ -851,6 +1026,12 @@ EPScript/
 | 包与模块对象 | `from` 只从单个文件里取名字，没有包目录，也没有能点成员的模块对象 |
 | Python 容器与自定义对象 | Python 的 dict 会包成 `PythonObject`，只能点属性/方法，不能下标；语言自己的字典是另一套 |
 | 指针 | 只能取变量地址和 `memory()` 的格子；数组元素、字段、函数返回值的地址还不行 |
+| 礼貌优化开关 | 默认关闭；用 `core.set_politeness(True)` 或 `politeness_enabled=True` 开启 |
+| 离线缓存 | 默认开启；用 `set_cache(false)` 关闭，缓存文件默认是运行目录下的 `.epscript_cache.json` |
+| 函数缓存 | 只自动缓存识别出的纯函数；带副作用、外部变量或非标量参数/返回值的调用不缓存 |
+| cache LRU | 默认 4096 条；用 `set_cache_size(n)` 调整上限 |
+| 速率优化 | 累加循环按公式折叠；纯标量循环缓存最终状态；普通代码首跑后缓存，敬语档立即折叠，`or else!` 不优化 |
+| 薛定谔值 | 坍缩是随机的，没有概率权重、种子或“保留叠加态”的开关 |
 | 省略起点 | `a[:3]` 不行，得写成 `a[0:3]` |
 | 命令行入口 | `.eps` 文件要通过 `run()` 或 `core.interpret` 跑 |
 | 测试套件 | [TestUnits/](TestUnits/) 里是两个示例程序，不是测试 |

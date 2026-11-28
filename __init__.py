@@ -5,15 +5,19 @@ else:
 
 import os
 
+set_politeness = core.set_politeness
+politeness_enabled = core.politeness_enabled
+
 
 def escape_python(string: str):
     string = string.replace("True", "true").replace("False", "false").replace("None", "null")
     return string
 
 
-def run(codes):
+def run(codes, politeness_enabled=None):
     if not codes.strip(): return  None
-    result = core.interpret(codes, True, "<Stdio Console>", "<Built-In>")
+    result = core.interpret(codes, True, "<Stdio Console>", "<Built-In>",
+                            politeness_enabled=politeness_enabled)
     if result is None: return None
     return result
 

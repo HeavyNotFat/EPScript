@@ -1,0 +1,14 @@
+# 离线缓存默认开启，缓存写到运行目录的 .epscript_cache.json
+var total = 0
+for i from 1 to 1000 {
+    total = total + i
+}
+output(total)
+
+var count = 0
+for j from 1 to 1000 {
+    count = count + j
+}
+output(count)
+
+set_cache(false)

@@ -1,10 +1,21 @@
 from . import interpreter
 from . import exception
 from . import bridge
+from . import cache
 
 
-def interpret(syntax: str, support_chinese_keyword: bool, quote_file: str, quote_module: str):
-    interpreted = interpreter.run(syntax, support_chinese_keyword, quote_file, quote_module)
+def set_politeness(enabled: bool):
+    interpreter.POLITENESS_ENABLED = bool(enabled)
+
+
+def politeness_enabled() -> bool:
+    return interpreter.POLITENESS_ENABLED
+
+
+def interpret(syntax: str, support_chinese_keyword: bool, quote_file: str, quote_module: str,
+              politeness_enabled=None):
+    interpreted = interpreter.run(syntax, support_chinese_keyword, quote_file, quote_module,
+                                  politeness_enabled=politeness_enabled)
     if isinstance(interpreted, exception.BaseExceptionForFC): return interpreted.as_string()
     if hasattr(interpreted.value, "show_value"): return interpreted.value.show_value
     elif interpreted.value is None: return None

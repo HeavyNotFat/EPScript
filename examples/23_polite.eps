@@ -1,0 +1,29 @@
+# 礼貌优化默认关闭；先在 Python 里执行 core.set_politeness(True) 再运行本文件
+could you please kindly function polite_count(n) {
+    var total = 0
+    for i from 1 to n {
+        total = total + 1
+    }
+    return total
+}
+
+function normal_count(n) {
+    var total = 0
+    for i from 1 to n {
+        total = total + 1
+    }
+    return total
+}
+
+function rude_count(n) {
+    var total = 0
+    for i from 1 to n {
+        total = total + 1
+    } or else!
+    return total
+}
+
+output(polite_count(1000))
+output(normal_count(1000))
+output(normal_count(1000))
+output(rude_count(1000))

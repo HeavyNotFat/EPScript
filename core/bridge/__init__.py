@@ -145,7 +145,7 @@ class Script:
         return to_python(outcome)
 
 
-def load(path, support_chinese=None):
+def load(path, support_chinese=None, politeness_enabled=None):
     path = os.path.abspath(path)
     if support_chinese is None:
         support_chinese = path.lower().endswith(".epsc")
@@ -154,7 +154,8 @@ def load(path, support_chinese=None):
 
     # 标成模块表，脚本里的函数才按定义处找名字，递归和互相调用才成立
     symbol = interpreter.SymbolTable(interpreter.SymbolTable_, is_module=True)
-    outcome = interpreter.run(source, support_chinese, path, "<module>", symbol)
+    outcome = interpreter.run(source, support_chinese, path, "<module>", symbol,
+                              politeness_enabled=politeness_enabled)
     if isinstance(outcome, exception.BaseExceptionForFC):
         raise RuntimeError(ANSI_PATTERN.sub("", outcome.as_string()))
     return Script(symbol)

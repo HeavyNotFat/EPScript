@@ -43,3 +43,5 @@ desktop.ini
 
 # Local scratch
 *.log
+.epscript_cache.json
+.epscript_cache.json.tmp

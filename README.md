@@ -4,7 +4,7 @@
 
 EPScript is a small scripting language implemented in pure Python: a hand-written lexer, a recursive-descent parser, and an evaluator that walks the resulting AST. The pipeline lives in `core/` and imports nothing outside the standard library, so there is no install step and no dependency to manage.
 
-The feature set stays close to the basics: values, arithmetic, logic, `if`, `for`, `while`, functions, classes, arrays, dictionaries, strings, cross-file imports, built-in libraries, pointers and memory, and seven built-in functions. The one unusual trait is that every keyword and every bracket has a Chinese spelling next to the ASCII one, and both spellings go through the same parser. Files written the Chinese way use the `.epsc` extension, the ASCII dialect uses `.eps`. The libraries shipped with the interpreter live in `core/libs`; the ones written in Python come in through the `core/bridge` compatibility layer.
+The feature set stays close to the basics: values, arithmetic, logic, `if`, `for`, `while`, functions, classes, arrays, dictionaries, strings, cross-file imports, built-in libraries, pointers and memory, politeness markers (off by default) and Schrödinger values, and ten built-in functions. The one unusual trait is that every keyword and every bracket has a Chinese spelling next to the ASCII one, and both spellings go through the same parser. Files written the Chinese way use the `.epsc` extension, the ASCII dialect uses `.eps`. The libraries shipped with the interpreter live in `core/libs`; the ones written in Python come in through the `core/bridge` compatibility layer.
 
 
 ```eps
@@ -99,6 +99,10 @@ Each file in `examples/` can be loaded with `run("examples/<file>")`.
 | [`20_pointer.eps`](examples/20_pointer.eps) | `@` / `$` and `memory()` reading and writing variables and memory cells |
 | [`21_linked_list.eps`](examples/21_linked_list.eps) | a linked list whose nodes are `memory(2)` blocks and whose `next` is a pointer |
 | [`22_dict.eps`](examples/22_dict.eps) | dictionary literals, reads and writes, methods, and a dictionary in a class field |
+| [`23_polite.eps`](examples/23_polite.eps) | politeness markers choosing the loop-folding level (off by default) |
+| [`24_schrodinger.eps`](examples/24_schrodinger.eps) | superposition, collapse and returning `?(...)` |
+| [`25_cache.eps`](examples/25_cache.eps) | the `set_cache` switch, pure-loop state cache, and sharing across code |
+| [`26_lru.eps`](examples/26_lru.eps) | automatic pure-function cache, the LRU limit, and recursive fib |
 | [`mathlib.eps`](examples/mathlib.eps) | the module the two import examples above import |
 
 ## IDLE
@@ -152,6 +156,7 @@ Indentation does not matter. Braces define blocks, and a block may hold a single
 | Null | `null` | Also the value of a statement that produces nothing. |
 | Array | `[1, "two", [3]]`, `[]` | Elements may mix types. |
 | Dict | `{"a": 1}`, `{}` | Keys must be Strings; insertion order is kept. |
+| Superposition | `?(1, 2)`, `？(1，2)` | Holds several candidates until observed, then collapses to one. |
 
 ## Variables
 
@@ -630,6 +635,169 @@ Rules:
 
 The example is [`20_pointer.eps`](examples/20_pointer.eps), printing `10`, `42`, `a`, `b`. The linked list in [`21_linked_list.eps`](examples/21_linked_list.eps) uses the same pieces: each node is a two-cell block and `$(node + 1)` holds the next node.
 
+## Politeness optimization
+
+Politeness optimization is off by default. Turn it on first:
+
+```python
+import core
+core.set_politeness(True)   # True enables, False disables
+```
+
+A single call can override it: `core.interpret(..., politeness_enabled=True)`, `interpreter.run(..., politeness_enabled=True)`, `EPScript.run(code, politeness_enabled=True)`. The switch itself is `core.interpreter.POLITENESS_ENABLED`, `False` by default; `set_politeness` just assigns it.
+
+With it on, a statement can be prefixed with honorific words, which raises the optimization level for that piece of code:
+
+```eps
+please var note = "normal"
+
+could you please kindly function count(n) {
+    var total = 0
+    for i from 1 to n {
+        total = total + 1
+    }
+    return total
+}
+```
+
+Writing `or else!` after a statement drops it back to the debug level:
+
+```eps
+var total = 0
+for i from 1 to 100 {
+    total = total + 1
+} or else!
+```
+
+The honorific words are `could`, `you`, `please`, `kindly`, with `能否`, `您`, `请`, `恳请` in Chinese mode. Each one raises the level by one:
+
+| Form | Level | Effect |
+|:--|:--|:--|
+| `please` / `请` | 1 | normal code |
+| two or more honorific words | >=2 | optimized: simple counted loops fold immediately |
+| `or else!` / `或者 否则！` | -1 | debug: no folding, no caching |
+
+A function definition remembers the level of its prefix, and later calls run the body at that level. `or else!` follows the call into the callee, so counted loops in that function are not optimized either. The folding rules are in the next section.
+
+When the switch is off, `please`, `could you please kindly` and `or else!` still parse, but everything runs at the normal level; the levels above only apply after the switch is on. Turning politeness off does not disable the ordinary counted-loop cache.
+
+## Schrödinger values
+
+`?(...)` builds a value that holds several candidates at once:
+
+```eps
+var x = ?(1, 2, 3)
+
+output(x)        # one of 1, 2, 3
+output(x)        # the same one: it has collapsed
+
+var y = x + 100  # arithmetic is an observation
+output(y)
+
+function pick() {
+    return ?("red", "green", "blue")
+}
+
+output(pick())   # collapses on return
+```
+
+- assignment and argument passing do not observe the value; printing, `String()`, arithmetic, comparison, `if` / `while` conditions and `return` do
+- after collapsing, the chosen value is fixed, so later observations agree
+- the candidate is chosen at random, with no weights; nested superpositions collapse recursively
+- Chinese mode writes `？（1，2）`
+- the language declares with `var`; there is no `let`
+
+## Rate optimization
+
+The interpreter recognizes a narrow kind of counted loop: the body is only `x = x + constant` or `x = x - constant`, and the bounds and step end up as integers. Such a loop is reduced to its final values instead of running iteration by iteration:
+
+```eps
+var x = 0
+for i from 0 to 10000 {
+    x = x + 1
+}
+output(x)   # 10001
+```
+
+Normal code still runs the loop once, then records the result for `(start, end, step, initial value)` on the loop node; the next execution of the same loop with the same parameters reuses that cache. This is most visible when a function is called repeatedly.
+
+More generally, when the body only contains scalar variables, literals, arithmetic/logical operators, assignments, `if`, `while` and nested `for`, the interpreter caches the **final state of the whole loop**: the last values of every written variable and the loop variable, plus the values of every read variable before the loop. When the structure, bounds and inputs match, it restores that state and skips all iterations at once:
+
+```eps
+function sum(n) {
+    var total = 0
+    for i from 1 to n {
+        total = total + i
+    }
+    return total
+}
+
+output(sum(1000))   # 500500
+output(sum(1000))   # reads the cache
+```
+
+Variable names are normalized in the structural key, so differently named code with the same loop shape shares the entry. Both `for` and standalone `while` loops use this state cache; a `while` condition must follow the same pure-expression limits.
+
+With the switch on, the `could you please kindly` level skips the first pass and folds by formula immediately; `or else!` neither folds nor caches.
+
+Limits:
+
+- the accumulator fold only accepts `x = x + constant` and `x = x - constant`, and `x` cannot be the loop variable itself
+- the state cache only handles scalar reads and writes; the body cannot call functions or contain `output`, fields, subscripts, arrays/dictionaries, pointers, imports, `break`, `continue` or `return`
+- `while`, `if` and nested `for` are allowed inside the body as long as their conditions and branches follow the same limits
+- the initial value must be an integer; the evaluated bounds and step must be integers too
+- the loop variable keeps the value of the last iteration
+
+Note that `for i from 1 to 10000` currently runs 10000 times, so `x` starting at 0 ends at 10000; the example above starts at 0 to reach 10001.
+
+## Function cache
+
+Pure functions cache their return value by arguments, much like `lru_cache`:
+
+```eps
+function fib(n) {
+    if (n < 2) {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+
+output(fib(30))   # 832040
+output(fib(30))   # reads the cache
+```
+
+- detection is automatic: the function may only read parameters and local variables, not outside variables; it may call only itself for recursion
+- the body cannot contain `output`, `readline`, `run`, fields, subscripts, arrays/dictionaries, pointers, imports or class definitions
+- arguments and the return value must be scalars (integer/float/string/boolean/null); otherwise that call skips the cache
+- the function key is `(function name, parameter names, body structure, argument values)`, so the same pure function hits across files and processes
+- function results and loop states share the same LRU cache file and work across processes
+- the default limit is 4096 entries; `set_cache_size(n)` changes it and `set_cache(false)` disables the cache
+
+## Offline cache
+
+The offline cache is on by default; write `set_cache(false)` in the script to turn it off, and `set_cache(true)` to turn it back on:
+
+```eps
+var total = 0
+for i from 1 to 1000 {
+    total = total + i
+}
+output(total)   # 500500
+
+set_cache(false)
+```
+
+- the cache file is `.epscript_cache.json` in the working directory by default; `EPSCRIPT_CACHE_PATH` overrides it
+- since the cache is on by default, the file is loaded into memory on first use and a matching loop reuses the stored result
+- the cache is LRU: 4096 entries by default, hits refresh the order, and the least recently used entry is evicted when full; `set_cache_size(n)` changes the limit
+- the accumulator key is `(delta, start, end, step, initial value)`
+- for the loop-state cache, a `for` key is `(body structure, start, end, step, initial read values)`, while a `while` key is `(condition and body structure, initial read values)`; variable names are normalized
+- neither key contains variable names or file names, so different code with the same computation shares the entry
+- both the accumulator fold and the pure loop-state cache use it
+- `set_cache(false)` stops reads and writes but keeps the file; the switch is process-wide and does not reset when a script ends, so close it explicitly when needed
+- writes go through a temporary file; a bad version or broken content is ignored instead of breaking the script
+- an unwritable directory does not abort the script; the cache simply does not take effect
+
 ## Built-in functions
 
 | Name | Chinese | Call | Notes |
@@ -642,6 +810,8 @@ The example is [`20_pointer.eps`](examples/20_pointer.eps), printing `10`, `42`,
 | `isinstance` | `属于` | `isinstance(value, Class)` | True when the value is an instance of that class or a subclass of it. |
 | `run` | `运行` | `run("file.eps")` | Runs another file; `.epsc` selects Chinese keywords. |
 | `memory` | `内存` | `memory(size)` | Allocates size cells and returns a pointer to the first one. |
+| `set_cache` | `设置缓存` | `set_cache(true/false)` | Turns the disk cache on or off; on by default. |
+| `set_cache_size` | `设置缓存大小` | `set_cache_size(size)` | Sets the LRU entry limit; 4096 by default. |
 
 A file loaded with `run` can read the variables of the caller, but the variables it declares stay inside it.
 
@@ -760,6 +930,10 @@ Chinese mode accepts English keywords as well, so both can appear in one file. A
 | `and` | `并且` | logical and, also `&` |
 | `or` | `或者` | logical or, also `\|` |
 | `not` | `非` | logical not, also `!` |
+| `could` | `能否` | honorific, see "Politeness optimization" |
+| `you` | `您` | honorific, see "Politeness optimization" |
+| `please` | `请` | honorific, see "Politeness optimization" |
+| `kindly` | `恳请` | honorific, see "Politeness optimization" |
 
 Punctuation is mapped one to one:
 
@@ -772,7 +946,7 @@ Punctuation is mapped one to one:
 | `"` | `“` `”` | `'` | `‘` `’` |
 | `!` | `！` |  |  |
 
-Operators such as `=`, `+`, `-`, `*`, `/`, `%` and `&`, `|` stay ASCII in both modes. `。` is the member-access dot, so `甲。添加（1）` is the Chinese spelling of `a.append(1)`.
+Operators such as `=`, `+`, `-`, `*`, `/`, `%` and `&`, `|` stay ASCII in both modes. `。` is the member-access dot, so `甲。添加（1）` is the Chinese spelling of `a.append(1)`. `?` stays `?` in both modes; Chinese mode also accepts the full-width `？`, as in `？（1，2）`.
 
 The example below is `examples/09_factorial.epsc`; it prints `1! = 1` through `5! = 120`.
 
@@ -825,6 +999,7 @@ EPScript/
 │   ├── token/             lexer, token types, keyword tables
 │   ├── parser/            recursive-descent parser and AST nodes
 │   ├── interpreter/       evaluator, value types, built-ins
+│   ├── cache.py           disk cache for rate optimization
 │   ├── bridge/            the Python compatibility layer
 │   ├── libs/              built-in libraries (EPScript and Python)
 │   └── exception/         error classes and the traceback renderer
@@ -853,6 +1028,12 @@ Everything documented above was run against the current source. What is left is 
 | packages and module objects | `from` only takes names out of one file; there are no package directories and no module value with members |
 | Python containers and objects | Python dicts are wrapped in `PythonObject`, so only attributes and methods work, not indexing; the language has its own dictionary type |
 | pointers | only variables and `memory()` cells can be addressed; array elements, fields and function results cannot |
+| politeness switch | off by default; enable with `core.set_politeness(True)` or `politeness_enabled=True` |
+| offline cache | on by default; turn it off with `set_cache(false)`, file `.epscript_cache.json` in the working directory |
+| function cache | only automatically detected pure functions; calls with side effects, outside variables or non-scalar arguments/return values are not cached |
+| cache LRU | 4096 entries by default; use `set_cache_size(n)` to change the limit |
+| rate optimization | accumulator loops fold by formula; pure scalar loops cache their final state; normal code caches after the first run, polite code folds immediately, `or else!` does not optimize |
+| Schrödinger values | collapse is random, with no weights, seed or "keep the superposition" switch |
 | open-ended subscript | `a[:3]` needs a first index, `a[0:3]` works |
 | command-line runner | `.eps` files run through `run()` or `core.interpret` |
 | test suite | [TestUnits/](TestUnits/) holds two sample programs, not tests |

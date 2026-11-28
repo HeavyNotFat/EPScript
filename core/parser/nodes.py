@@ -108,6 +108,25 @@ class SubscriptAssignNode:
         self.pos_end = self.value_node.pos_end
 
 
+class PolitenessNode:
+    __slots__ = ("level", "statement", "pos_start", "pos_end")
+
+    def __init__(self, level, statement, pos_start, pos_end):
+        self.level = level
+        self.statement = statement
+        self.pos_start = pos_start
+        self.pos_end = pos_end
+
+
+class SuperpositionNode:
+    __slots__ = ("values", "pos_start", "pos_end")
+
+    def __init__(self, values, pos_start, pos_end):
+        self.values = values
+        self.pos_start = pos_start
+        self.pos_end = pos_end
+
+
 class IfNode:
     __slots__ = ("cases", "else_case", "pos_start", "pos_end")
 
@@ -185,7 +204,7 @@ class ClassCallNode:
 
 class ForNode:
     __slots__ = ("var_name_token", "start_value_node", "end_value_node", "step_value_node", "body_node",
-                 "pos_start", "pos_end")
+                 "pos_start", "pos_end", "fold_cache", "state_cache_info")
 
     def __init__(self, var_name_token, start_value_node, end_value_node, body_node, step_value_node=None):
         self.var_name_token = var_name_token
@@ -197,9 +216,13 @@ class ForNode:
         self.pos_start = self.var_name_token.pos_start
         self.pos_end = self.body_node.pos_end
 
+        # 缓存“这个循环在同样的参数下算出的结果”，复用同一个 AST 时生效
+        self.fold_cache = {}
+        self.state_cache_info = None
+
 
 class WhileNode:
-    __slots__ = ("condition_node", "body_node", "pos_start", "pos_end")
+    __slots__ = ("condition_node", "body_node", "pos_start", "pos_end", "state_cache_info")
 
     def __init__(self, condition_node, body_node):
         self.condition_node = condition_node
@@ -207,6 +230,7 @@ class WhileNode:
 
         self.pos_start = self.condition_node.pos_start
         self.pos_end = self.body_node.pos_end
+        self.state_cache_info = None
 
 
 class BreakNode:

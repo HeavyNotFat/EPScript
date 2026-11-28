@@ -28,6 +28,10 @@ KWLIST_EN = [
     "and",  # 23
     "or",  # 24
     "not",  # 25
+    "could",  # 26
+    "you",  # 27
+    "please",  # 28
+    "kindly",  # 29
 ]
 KWLIST_ZH = [
     "设置",
@@ -56,6 +60,10 @@ KWLIST_ZH = [
     "并且",
     "或者",
     "非",
+    "能否",
+    "您",
+    "请",
+    "恳请",
 ]
 
 # 数据结构
@@ -96,6 +104,7 @@ ONION = "ONION"  # :
 DOT = "DOT"  # .
 AT = "AT"  # @
 DOLLAR = "DOLLAR"  # $
+MAYBE = "MAYBE"  # ?
 
 # 逻辑词和 & | ! 共用一个记号，语法分析里就不用再分关键字
 KEYWORD_OPERATORS = {

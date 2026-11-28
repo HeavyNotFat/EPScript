@@ -166,12 +166,15 @@ class Lexer:
                 token.append(Token(tokens.AT, pos_start=self.pos.copy()))
             elif self.current_char == "$":
                 token.append(Token(tokens.DOLLAR, pos_start=self.pos.copy()))
+            elif self.current_char == "?" or (self.chinese_keyword and self.current_char == "？"):
+                token.append(Token(tokens.MAYBE, pos_start=self.pos.copy()))
             elif self.current_char == ":" or (self.chinese_keyword and self.current_char == "："):
                 token.append(Token(tokens.ONION, pos_start=self.pos.copy()))
             elif self.current_char == ";" or (self.chinese_keyword and self.current_char == "；"):
                 token.append(Token(tokens.NEWLINE, pos_start=self.pos.copy()))
             elif self.current_char == "#":
                 self.skip_comments()
+                continue
             else:
                 origin = self.current_char
                 token.append(self._make_literal())
