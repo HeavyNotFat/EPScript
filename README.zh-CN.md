@@ -4,7 +4,7 @@
 
 EPScript 是用纯 Python 实现的小型脚本语言，分为三段：手写的词法分析、递归下降的语法分析，以及遍历 AST 的求值器。整条流水线都在 `core/` 下，只用到标准库，所以不用安装，也没有依赖要管。
 
-语法刻意保持在基础范围内：值、算术、`if`、`for`、`while`、函数、类、数组、字符串，再加六个内置函数。比较特别的一点是，每个关键字和每种括号除了 ASCII 写法之外还有一个中文写法，两种写法共用同一套语法分析。用中文方言写的文件以 `.epsc` 结尾，用 ASCII 方言的以 `.eps` 结尾。
+语法刻意保持在基础范围内：值、算术、`if`、`for`、`while`、函数、类、数组、字符串、跨文件导入与内置库，再加六个内置函数。比较特别的一点是，每个关键字和每种括号除了 ASCII 写法之外还有一个中文写法，两种写法共用同一套语法分析。用中文方言写的文件以 `.epsc` 结尾，用 ASCII 方言的以 `.eps` 结尾。`core/libs` 里放着随解释器发布的库，Python 写的库通过 `core/bridge` 兼容层接进来。
 
 ```eps
 function fib(n) {
@@ -90,6 +90,11 @@ result = EPScript.core.interpret(source, False, path, "<module>")
 | [`12_class.epsc`](examples/12_class.epsc) | 中文方言下的同一个例子 |
 | [`13_oop.eps`](examples/13_oop.eps) | 继承、`super`、抽象方法、静态方法、私有字段和 `toString` |
 | [`14_oop.epsc`](examples/14_oop.epsc) | 中文方言下的同一套 OOP 写法 |
+| [`15_import.eps`](examples/15_import.eps) | 用 `from ... import ...` 取两个名字，其中一个起了别名 |
+| [`16_import.epsc`](examples/16_import.epsc) | 中文方言下的同一份导入 |
+| [`17_library.eps`](examples/17_library.eps) | 从内置库 `math` 和 Python 写的 `text` 里取名字 |
+| [`18_bridge.eps`](examples/18_bridge.eps) | 给 Python 端的 `EPScript.load` 调的脚本，只有函数定义 |
+| [`mathlib.eps`](examples/mathlib.eps) | 上面两个例子导入的模块 |
 
 ## IDLE
 
@@ -107,7 +112,7 @@ python -m idle
 - 边打字边补全（两个字就够），输入 `.` 或 `。` 弹成员列表，`Ctrl+Space` 手动唤出。候选包括关键字、内置函数、文件里已有的名字和文件里定义的方法
 - 括号和引号自动成对。再打一次收尾符号是跳过而不是重复插入，`Backspace` 删掉空的一对，选中一段再打开符号会把它包起来
 - 光标在一对括号中间按 `Enter`，直接把块撑开并把光标停在缩进行；空行上打收尾括号会先退一级缩进
-- `Tab` 展开代码片段：`if`、`while`、`for`、`function`、`class`、`var`，以及中文的 `如果`、`重复当`、`循环`、`函数`、`类`、`设置`
+- `Tab` 展开代码片段：`if`、`while`、`for`、`function`、`class`、`var`、`from`，以及中文的 `如果`、`重复当`、`循环`、`函数`、`类`、`设置`、`导入`
 - `Ctrl+/` 给选中行加/去 `#` 注释；光标旁边的括号会和它的配对括号一起高亮
 - `readline` 走运行窗口底部的输入行，程序在等待期间自己的状态不丢
 - `Ctrl+Shift+P` 打开偏好设置：字体、字号，预览用的是真正的高亮器
@@ -539,6 +544,89 @@ total: 123
 
 用 `run` 加载的文件能读到调用方已有的变量，但它自己声明的变量留在文件内部。
 
+## 导入
+
+`from` 从一个模块文件里把名字取出来，`import` 后面可以写一个名字，也可以写一串，`as` 用来起别名：
+
+```eps
+from mathlib import square, cube as volume
+```
+
+模块名按文件名解析，先找当前文件所在目录，再找运行目录；没写后缀时依次试 `.eps` 和 `.epsc`，落在 `.epsc` 上的模块内部用中文关键字。本地都没有时再落到 `core/libs` 里的内置库（见下一节）。要带目录就把路径写成字符串：
+
+```eps
+from "lib/deep.eps" import shout
+```
+
+导入会执行整个文件，顶层的 `output` 也会打印；模块自己声明的名字留在模块里，只有点名的那些会绑到当前作用域。模块能读到导入方已有的名字（和 `run` 一样）。模块里声明的函数按定义它的那张表找名字，所以同一个模块内的函数互相调用不受影响。
+
+同一条 `from` 每执行一次就重新加载一次模块，不做缓存。模块运行失败会包成 `RuntimeError` 并附上它自己的 traceback，循环导入会被拦下来。
+
+## 内置库
+
+随解释器发布的库放在 `core/libs`，导入时先找本地文件，本地没有才落到内置库，所以同名文件可以盖掉内置库：
+
+```eps
+from math import max, min
+```
+
+| 文件 | 内容 |
+|:--|:--|
+| [`math.eps`](core/libs/math.eps) | 用 EPScript 写的 `abs`、`max`、`min` |
+| [`text.py`](core/libs/text.py) | 用 Python 写的 `join`、`upper`、`lower`、`strip` |
+| [`cdll.py`](core/libs/cdll.py) | `load_dll(path)`，返回的 DLL 可以点出函数 |
+
+`.eps` / `.epsc` 的内置库按普通模块执行；`.py` 的内置库通过下面的兼容层接进来。
+
+## 与 Python 对接
+
+`core/bridge` 是兼容层：两边值的转换、Python 函数的包装、异常的翻译都在这里。Python 函数包成 `PythonFunction` 之后 EPScript 就能直接调用：
+
+| EPScript | Python |
+|:--|:--|
+| Integer | int，值是小数时给 float |
+| Float | float |
+| String | str |
+| Boolean | bool，`null` 是 `None` |
+| Array | list |
+
+`.py` 内置库里不以 `_` 开头的名字会导出给 EPScript，写了 `__all__` 就只导出它列出的那些；函数按 `库名.函数名` 包好，常量直接转换：
+
+```eps
+from text import join
+
+output(join(["a", "b", "c"], "-"))
+```
+
+```python
+# core/libs/text.py
+def join(items, separator):
+    return separator.join(items)
+```
+
+换不成上表类型的 Python 值会包成 `PythonObject`，裸对象不会漏进求值器。它的属性可以接着读、方法可以接着调，参数和返回值照样转换：
+
+```eps
+from cdll import load_dll
+
+var dll = load_dll("path/to/SimpleFunction.dll")
+output(dll.add(1, 2))
+```
+
+属性不存在报 `NameError`，Python 自己抛的异常还是包成 `RuntimeError`。
+
+反方向用 `EPScript.load`，脚本里定义的名字可以按 Python 值调用：
+
+```python
+import EPScript
+
+script = EPScript.load("examples/18_bridge.eps")
+print(script.call("double", 21))              # 42
+print(script.call("describe", "EPScript"))    # hello, EPScript
+```
+
+`load` 会先把整个文件跑一遍再返回 `Script`；`call` 转换参数和返回值，`get` 按 Python 值取顶层名字（函数本身还是 EPScript 的 `Function`，用 `call` 调）。宿主要自己转换值时，直接用兼容层的 `to_python` 和 `to_epscript`。
+
 ## 中文关键字与标点
 
 中文模式同时接受英文关键字，所以两种写法可以出现在同一个文件里。ASCII 模式是严格的，那里出现全角括号会报“未注册的符号”。标识符在两种模式下都可以是中文。
@@ -553,7 +641,7 @@ total: 123
 | `else` | `否则` | 否则分支 |
 | `function` | `函数` | 声明函数 |
 | `for` | `循环` | 计数循环 |
-| `from` | `从` | 循环起点 |
+| `from` | `从` | 循环起点、导入的来源 |
 | `to` | `到` | 循环终点 |
 | `step` | `每次` | 循环步长 |
 | `while` | `重复当` | 条件循环 |
@@ -566,6 +654,8 @@ total: 123
 | `abstract` | `抽象` | 声明一个没有实现的方法 |
 | `static` | `静态` | 声明挂在类上的方法 |
 | `extends` | `继承` | 指定父类 |
+| `import` | `导入` | 从模块里取名字 |
+| `as` | `作为` | 给导入的名字起别名 |
 
 标点是一一对应的：
 
@@ -617,8 +707,8 @@ NameError: 'toatl' is not defined
 | `ValueError` | 除以零、对零取模，或下标越界 |
 | `NameError` | 读写没有声明过的名称 |
 | `OverflowError` | 数字超出 `Decimal` 的范围 |
-| `FileNotFoundError` | `run` 找不到文件 |
-| `RuntimeError` | `run` 加载的文件运行失败 |
+| `FileNotFoundError` | `run` 或 `from` 找不到文件 |
+| `RuntimeError` | `run` 或 `from` 加载的文件运行失败，或 Python 函数抛了异常 |
 | `ProgramInternalBugError` | 求值器自己抛了异常，属于 EPScript 的 bug，不是被运行程序的错 |
 
 ## 目录结构
@@ -631,6 +721,8 @@ EPScript/
 │   ├── token/             词法分析器、记号类型、关键字表
 │   ├── parser/            递归下降语法分析与 AST 节点
 │   ├── interpreter/       求值器、值类型、内置函数
+│   ├── bridge/            Python 兼容层
+│   ├── libs/              内置库（EPScript 与 Python）
 │   └── exception/         错误类和报错渲染
 ├── idle/
 │   ├── __init__.py        编辑窗口、菜单、文件操作
@@ -654,6 +746,8 @@ EPScript/
 | `and` / `or` | `&` 和 `|` 能识别，但没有语法规则用到它们；条件只能嵌套 |
 | 元素赋值 | 没有 `a[0] = 1` 这种写法；数组靠 `+` 和 `append` 增长 |
 | 多继承、类级字段 | 每个类只能有一个父类；`static` 只覆盖方法，没有类级字段 |
+| 包与模块对象 | `from` 只从单个文件里取名字，没有包目录，也没有能点成员的模块对象 |
+| Python 容器与自定义对象 | 对象会包成 `PythonObject`，属性和方法能用；dict 的下标、属性赋值还没有对应写法 |
 | 省略起点 | `a[:3]` 不行，得写成 `a[0:3]` |
 | 命令行入口 | `.eps` 文件要通过 `run()` 或 `core.interpret` 跑 |
 | 测试套件 | [TestUnits/](TestUnits/) 里是两个示例程序，不是测试 |

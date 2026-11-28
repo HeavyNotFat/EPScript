@@ -4,7 +4,7 @@
 
 EPScript is a small scripting language implemented in pure Python: a hand-written lexer, a recursive-descent parser, and an evaluator that walks the resulting AST. The pipeline lives in `core/` and imports nothing outside the standard library, so there is no install step and no dependency to manage.
 
-The feature set stays close to the basics: values, arithmetic, `if`, `for`, `while`, functions, classes, arrays, strings, and six built-in functions. The one unusual trait is that every keyword and every bracket has a Chinese spelling next to the ASCII one, and both spellings go through the same parser. Files written the Chinese way use the `.epsc` extension, the ASCII dialect uses `.eps`.
+The feature set stays close to the basics: values, arithmetic, `if`, `for`, `while`, functions, classes, arrays, strings, cross-file imports, built-in libraries, and six built-in functions. The one unusual trait is that every keyword and every bracket has a Chinese spelling next to the ASCII one, and both spellings go through the same parser. Files written the Chinese way use the `.epsc` extension, the ASCII dialect uses `.eps`. The libraries shipped with the interpreter live in `core/libs`; the ones written in Python come in through the `core/bridge` compatibility layer.
 
 
 ```eps
@@ -91,6 +91,11 @@ Each file in `examples/` can be loaded with `run("examples/<file>")`.
 | [`12_class.epsc`](examples/12_class.epsc) | the same idea in the Chinese dialect |
 | [`13_oop.eps`](examples/13_oop.eps) | inheritance, `super`, abstract methods, statics, private fields and `toString` |
 | [`14_oop.epsc`](examples/14_oop.epsc) | the same OOP pieces in the Chinese dialect |
+| [`15_import.eps`](examples/15_import.eps) | `from ... import ...` with two names, one of them renamed |
+| [`16_import.epsc`](examples/16_import.epsc) | the same import in the Chinese dialect |
+| [`17_library.eps`](examples/17_library.eps) | names taken from the built-in `math` and from the Python-backed `text` |
+| [`18_bridge.eps`](examples/18_bridge.eps) | a function-only script for `EPScript.load` on the Python side |
+| [`mathlib.eps`](examples/mathlib.eps) | the module the two import examples above import |
 
 ## IDLE
 
@@ -108,7 +113,7 @@ It follows the layout of toylang's IDLE: a line-number gutter on the left, `Edit
 - Completion opens while you type (two characters is enough), after `.` or `。` for member lists, and on `Ctrl+Space`. Candidates are the keywords, the built-in functions, every name already in the file, and the methods defined in it.
 - Brackets and quotes close themselves. Typing the closing character steps over it, `Backspace` removes an empty pair, and typing an opener over a selection wraps the selection.
 - `Enter` between a pair opens the block and leaves the caret on the indented line; a closer typed on a blank line dedents first.
-- `Tab` expands snippets: `if`, `while`, `for`, `function`, `class`, `var`, and the Chinese `如果`, `重复当`, `循环`, `函数`, `类`, `设置`.
+- `Tab` expands snippets: `if`, `while`, `for`, `function`, `class`, `var`, `from`, and the Chinese `如果`, `重复当`, `循环`, `函数`, `类`, `设置`, `导入`.
 - `Ctrl+/` toggles `#` comments on the selected lines, and the bracket next to the caret is matched with its partner.
 - `readline` is served by an input row at the bottom of the run window, so the program keeps its own state while waiting.
 - `Ctrl+Shift+P` opens the preference dialog: font family, font size, and a live preview using the real highlighter.
@@ -541,6 +546,89 @@ A subscript returns a one-character String or a String slice. Other types are co
 
 A file loaded with `run` can read the variables of the caller, but the variables it declares stay inside it.
 
+## Imports
+
+`from` pulls names out of a module file. `import` takes one name or a comma-separated list, and `as` renames one of them:
+
+```eps
+from mathlib import square, cube as volume
+```
+
+The module name is resolved as a file name: the importer's directory first, then the working directory. Without a suffix, `.eps` and `.epsc` are tried in that order; a module ending in `.epsc` runs with Chinese keywords. When nothing local matches, the lookup falls back to the built-in libraries in `core/libs` (next section). Put the path in a string when it needs directories:
+
+```eps
+from "lib/deep.eps" import shout
+```
+
+Importing runs the whole file, so top-level `output` calls print too; the names the module declares stay inside it, and only the ones named in the statement are bound in the current scope. A module can read the names that already exist in the importer, the same way `run` does. Functions declared in a module look names up in the table they were defined in, so helpers inside one module can call each other.
+
+Every execution of a `from` statement reloads the module; nothing is cached. A failing module is reported as `RuntimeError` with its own traceback, and a circular import is stopped.
+
+## Built-in libraries
+
+Libraries shipped with the interpreter live in `core/libs`. An import looks for a local file first and only then falls back to the built-in copy, so a file of the same name shadows the built-in one:
+
+```eps
+from math import max, min
+```
+
+| File | What it holds |
+|:--|:--|
+| [`math.eps`](core/libs/math.eps) | `abs`, `max`, `min`, written in EPScript |
+| [`text.py`](core/libs/text.py) | `join`, `upper`, `lower`, `strip`, written in Python |
+| [`cdll.py`](core/libs/cdll.py) | `load_dll(path)` over ctypes; the DLL's functions can be called through it |
+
+`.eps` / `.epsc` libraries run like any other module; `.py` libraries come in through the compatibility layer below.
+
+## Talking to Python
+
+`core/bridge` is that compatibility layer: it converts values both ways, wraps Python functions as `PythonFunction` so EPScript can call them, and turns their exceptions into `RuntimeError`.
+
+| EPScript | Python |
+|:--|:--|
+| Integer | int, or float when the value holds a decimal |
+| Float | float |
+| String | str |
+| Boolean | bool, `null` is `None` |
+| Array | list |
+
+Names in a `.py` library that do not start with `_` are exported (or just the ones listed in `__all__`); functions are wrapped under `library.name` and constants are converted:
+
+```eps
+from text import join
+
+output(join(["a", "b", "c"], "-"))
+```
+
+```python
+# core/libs/text.py
+def join(items, separator):
+    return separator.join(items)
+```
+
+Python values that do not fit the table above are wrapped in `PythonObject` instead of leaking a bare object into the evaluator. Their attributes can be read and their methods called, with the same conversions on arguments and results:
+
+```eps
+from cdll import load_dll
+
+var dll = load_dll("path/to/SimpleFunction.dll")
+output(dll.add(1, 2))
+```
+
+A missing attribute is a `NameError`, and exceptions raised by Python stay `RuntimeError`.
+
+The other direction uses `EPScript.load`, and names defined by the script can be called as Python values:
+
+```python
+import EPScript
+
+script = EPScript.load("examples/18_bridge.eps")
+print(script.call("double", 21))              # 42
+print(script.call("describe", "EPScript"))    # hello, EPScript
+```
+
+`load` runs the whole file once and returns a `Script`; `call` converts arguments and the result, `get` reads a top-level name as a Python value (a function stays an EPScript `Function`, use `call` for it). Hosts that need the conversions directly can use `to_python` and `to_epscript` from the bridge.
+
 ## Chinese keywords and punctuation
 
 Chinese mode accepts English keywords as well, so both can appear in one file. ASCII mode is strict: a full-width bracket there is reported as a non-registered symbol. Identifiers may be Chinese in either mode.
@@ -555,7 +643,7 @@ Chinese mode accepts English keywords as well, so both can appear in one file. A
 | `else` | `否则` | else branch |
 | `function` | `函数` | declare a function |
 | `for` | `循环` | counted loop |
-| `from` | `从` | loop start |
+| `from` | `从` | loop start, source of an import |
 | `to` | `到` | loop end |
 | `step` | `每次` | loop step |
 | `while` | `重复当` | conditional loop |
@@ -568,6 +656,8 @@ Chinese mode accepts English keywords as well, so both can appear in one file. A
 | `abstract` | `抽象` | declare a method without an implementation |
 | `static` | `静态` | declare a method on the class, not the instance |
 | `extends` | `继承` | name the parent class |
+| `import` | `导入` | take names out of a module |
+| `as` | `作为` | rename an imported name |
 
 Punctuation is mapped one to one:
 
@@ -619,8 +709,8 @@ The output is coloured with ANSI escapes and follows East Asian character widths
 | `ValueError` | Division or modulo by zero, or an index outside a value. |
 | `NameError` | Reading or reassigning an undeclared name. |
 | `OverflowError` | A number leaves the `Decimal` range. |
-| `FileNotFoundError` | `run` cannot find the file. |
-| `RuntimeError` | A file loaded by `run` failed. |
+| `FileNotFoundError` | `run` or `from` cannot find the file. |
+| `RuntimeError` | A file loaded by `run` or `from` failed, or a Python function raised. |
 | `ProgramInternalBugError` | The evaluator itself raised; that is a bug in EPScript, not in the program being run. |
 
 ## Project layout
@@ -633,6 +723,8 @@ EPScript/
 │   ├── token/             lexer, token types, keyword tables
 │   ├── parser/            recursive-descent parser and AST nodes
 │   ├── interpreter/       evaluator, value types, built-ins
+│   ├── bridge/            the Python compatibility layer
+│   ├── libs/              built-in libraries (EPScript and Python)
 │   └── exception/         error classes and the traceback renderer
 ├── idle/
 │   ├── __init__.py        editor window, menus, file handling
@@ -656,6 +748,8 @@ Everything documented above was run against the current source. What is left is 
 | `and` / `or` | `&` and `|` are lexed, but no parser rule uses them; nest the conditions instead |
 | element assignment | `a[0] = 1` has no syntax; arrays grow with `+` and `append` |
 | inheritance, class-level fields | one parent per class; `static` covers methods, not fields |
+| packages and module objects | `from` only takes names out of one file; there are no package directories and no module value with members |
+| Python containers and objects | objects are wrapped in `PythonObject`, so attributes and methods work; dict indexing and attribute assignment have no syntax yet |
 | open-ended subscript | `a[:3]` needs a first index, `a[0:3]` works |
 | command-line runner | `.eps` files run through `run()` or `core.interpret` |
 | test suite | [TestUnits/](TestUnits/) holds two sample programs, not tests |

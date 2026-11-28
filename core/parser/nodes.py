@@ -7,6 +7,16 @@ class ExecutableNode:
 
 
 # 语法
+class ImportNode:
+    def __init__(self, package_token, module_names, pos_start, pos_end):
+        # module_names 是 (名字记号, 别名记号或 None) 的列表
+        self.package_token = package_token
+        self.module_names = module_names
+
+        self.pos_start = pos_start
+        self.pos_end = pos_end
+
+
 class VarAssignNode:
     def __init__(self, var_name_token, var_value_node, is_reassignment: bool = False):
         self.var_name_token = var_name_token

@@ -1,0 +1,4 @@
+从 mathlib 导入 square，cube 作为 立方
+
+输出（square（6））
+输出（立方（3））

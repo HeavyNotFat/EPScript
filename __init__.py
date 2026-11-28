@@ -18,6 +18,10 @@ def run(codes):
     return result
 
 
+def load(path, support_chinese=None):
+    return core.bridge.load(path, support_chinese)
+
+
 if __name__ == "__main__":
     os.system("color 0")
     try:

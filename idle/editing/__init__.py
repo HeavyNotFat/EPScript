@@ -21,12 +21,14 @@ SNIPPETS = {
     "function": "function name(a) {\n    |\n}",
     "class": "class Name {\n    function init() {\n        |\n    }\n}",
     "var": "var name = |",
+    "from": "from | import name",
     "如果": "如果 （|） 「\n    \n」",
     "重复当": "重复当 （|） 「\n    \n」",
     "循环": "循环 已 从 1 到 10 「\n    |\n」",
     "函数": "函数 名字（甲） 「\n    |\n」",
     "类": "类 名字 「\n    函数 初始化（） 「\n        |\n    」\n」",
     "设置": "设置 名字 = |",
+    "导入": "从 package 导入 |",
 }
 
 MAX_MATCH_LENGTH = 200_000

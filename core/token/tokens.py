@@ -23,6 +23,8 @@ KWLIST_EN = [
     "abstract",  # 18
     "static",  # 19
     "extends",  # 20
+    "import",  # 21
+    "as",  # 22
 ]
 KWLIST_ZH = [
     "设置",
@@ -46,6 +48,8 @@ KWLIST_ZH = [
     "抽象",
     "静态",
     "继承",
+    "导入",
+    "作为",
 ]
 
 # 数据结构

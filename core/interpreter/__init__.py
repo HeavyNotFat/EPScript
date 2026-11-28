@@ -7,6 +7,10 @@ from abc import abstractmethod
 from .. import token
 from .. import parser
 from .. import exception
+from .. import libs
+
+# 正在加载的模块，用来拦住循环导入；解释器每个函数调用都会新建，只能放在模块层
+IMPORT_STACK = []
 
 
 class RuntimeResult:
@@ -66,13 +70,14 @@ class RuntimeResult:
 
 
 class SymbolTable:
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, is_module: bool = False):
         """
         Structure:
             {'name': attribute, 'class': [attribute, {<objects>}]}
         """
         self.symbol_table = {}
         self.parent = parent
+        self.is_module = is_module
 
     def set(self, name, value):
         self.symbol_table[name] = value
@@ -224,7 +229,7 @@ class BaseFunction(BaseDataStructure):
 
 
 class Function(BaseFunction):
-    def __init__(self, name, body_node, arg_names, support_chinese, father_call):
+    def __init__(self, name, body_node, arg_names, support_chinese, father_call, closure=None):
         super().__init__(name)
         self.value = f"<Function {self.name} @ self>"
         self.show_value = None
@@ -232,6 +237,7 @@ class Function(BaseFunction):
         self.arg_names = arg_names
         self.support_chinese = support_chinese
         self.father_call = father_call
+        self.closure = closure
 
     def execute(self, args, parent_symbol):
         return self.execute_method(args, parent_symbol, None)
@@ -240,7 +246,8 @@ class Function(BaseFunction):
         res = RuntimeResult()
         interpreter = Interpreter()
         interpreter.owner_class = owner_class
-        exec_ctx = self.generate_new_context(parent_symbol)
+        # 模块里的函数按定义处的作用域找名字，否则导入后调不到同模块的其它函数
+        exec_ctx = self.generate_new_context(self.closure if self.closure is not None else parent_symbol)
 
         res.register(self.check_and_populate_args(self.arg_names, args, exec_ctx))
         if res.should_return(): return res
@@ -262,7 +269,8 @@ class Function(BaseFunction):
         return res.success(ret_value)
 
     def copy(self):
-        copy = Function(self.name, self.body_node, self.arg_names, self.support_chinese, self.father_call)
+        copy = Function(self.name, self.body_node, self.arg_names, self.support_chinese, self.father_call,
+                        self.closure)
         copy.set_pos(self.start_pos, self.end_pos)
         return copy
 
@@ -1064,6 +1072,103 @@ class Interpreter:
                                                         f"'{node.var_name_token.value}' is not defined"))
         return res.success(symbol_value)
 
+    @staticmethod
+    def locate_module(package, quote_file):
+        suffix = os.path.splitext(package)[1].lower()
+        if suffix in (".eps", ".epsc"):
+            names = [package]
+        elif suffix == ".py":
+            # 本地不认 .py，Python 库只从 core/libs 里取
+            names = []
+        else:
+            names = [package, package + ".eps", package + ".epsc"]
+
+        directories = []
+        if quote_file not in (None, "<Stdio Console>", "<Built-In>"):
+            directories.append(os.path.dirname(os.path.abspath(quote_file)))
+        directories.append(os.getcwd())
+
+        tried = []
+        for directory in directories:
+            for name in names:
+                candidate = os.path.abspath(os.path.join(directory, name))
+                if candidate in tried:
+                    continue
+                tried.append(candidate)
+                if os.path.isfile(candidate):
+                    return candidate, tried
+
+        # 本地没找到才去内置库，同名文件可以盖掉内置库
+        library = libs.locate(package)
+        if library is not None:
+            return library, tried
+
+        tried.append(f"<built-in>/{package}")
+        return None, tried
+
+    @staticmethod
+    def bind_imported_names(node, symbol, module_symbol, module_name):
+        for name_token, alias_token in node.module_names:
+            # 只认模块自己那张表，别把内置函数当成导出的名字
+            value = module_symbol.symbol_table.get(name_token.value)
+            if value is None:
+                return exception.NameErrorForFC(
+                    name_token.pos_start, name_token.pos_end,
+                    f"'{name_token.value}' is not defined in module '{module_name}'")
+            symbol.set((alias_token or name_token).value, value)
+        return None
+
+    def visit_ImportNode(self, node, symbol, support_chinese, father_call):
+        res = RuntimeResult()
+
+        path, tried = self.locate_module(node.package_token.value, node.pos_start.quote_file)
+        if path is None:
+            return res.failure(exception.FileNotFoundErrorForFC(
+                node.package_token.pos_start, node.package_token.pos_end,
+                f"Module '{node.package_token.value}' does not exist, tried "
+                + ", ".join(f"'{item}'" for item in tried)))
+
+        module_name = os.path.splitext(os.path.basename(path))[0]
+
+        if path.lower().endswith(".py"):
+            # bridge 反过来要用解释器的值类型，放到调用时导入才不会循环
+            from .. import bridge
+            try:
+                module_symbol = bridge.load_library(path, symbol)
+            except Exception as error:
+                return res.failure(exception.RuntimeErrorForFC(
+                    node.pos_start, node.pos_end,
+                    f"Failed to load library '{module_name}'\n\n"
+                    f"\033[35mBecause\033[0m: \033[91m\n{type(error).__name__}: {error}\033[0m"))
+        else:
+            if path in IMPORT_STACK:
+                return res.failure(exception.RuntimeErrorForFC(
+                    node.pos_start, node.pos_end,
+                    f"Circular import of module '{module_name}'"))
+
+            with open(path, "r", encoding="utf-8") as handle:
+                code = handle.read()
+
+            # 模块表挂在当前作用域下面，和 run 一样能读导入方的名字，自己声明的名字留在表里
+            module_symbol = SymbolTable(symbol, is_module=True)
+            IMPORT_STACK.append(path)
+            try:
+                interpreted = run(code, path.lower().endswith(".epsc"), path, module_name, module_symbol)
+            finally:
+                IMPORT_STACK.pop()
+
+            if isinstance(interpreted, exception.BaseExceptionForFC):
+                return res.failure(exception.RuntimeErrorForFC(
+                    node.pos_start, node.pos_end,
+                    f"Failed to import module '{module_name}'\n\n"
+                    f"\033[35mBecause\033[0m: \033[91m\n{interpreted.as_string()}\033[0m"
+                ))
+
+        error = self.bind_imported_names(node, symbol, module_symbol, module_name)
+        if error is not None:
+            return res.failure(error)
+        return res.success(BaseNullCallBackButValue(None))
+
     def visit_IfNode(self, node, symbol, support_chinese, father_call):
         res = RuntimeResult()
 
@@ -1091,7 +1196,8 @@ class Interpreter:
         func_name = node.var_name_token.value if node.var_name_token else None
         body_node = node.body_node
         arg_names = [arg_name.value for arg_name in node.arg_name_tokens]
-        func_value = Function(func_name, body_node, arg_names, support_chinese, father_call
+        func_value = Function(func_name, body_node, arg_names, support_chinese, father_call,
+                              symbol if symbol.is_module else None
                               ).set_pos(node.pos_start, node.pos_end)
 
         if node.var_name_token:
@@ -1120,7 +1226,7 @@ class Interpreter:
             function = Function(
                 method_name, method_node.body_node,
                 [arg_name.value for arg_name in method_node.arg_name_tokens],
-                support_chinese, father_call
+                support_chinese, father_call, symbol if symbol.is_module else None
             ).set_pos(method_node.pos_start, method_node.pos_end)
 
             if modifier == "static":
@@ -1212,6 +1318,10 @@ class Interpreter:
             if res.should_return(): return res
             return res.success(return_value)
 
+        # Python 对象自己负责参数和返回值转换
+        if hasattr(owner, "call_attribute"):
+            return owner.call_attribute(method_name, args, call_node.pos_start, call_node.pos_end)
+
         if not hasattr(owner, method_name):
             return res.failure(exception.NameErrorForFC(
                 call_node.node_to_call.pos_start, call_node.node_to_call.pos_end,
@@ -1236,21 +1346,29 @@ class Interpreter:
 
         for child_node in node.child_nodes:
             if isinstance(child_node, parser.nodes.VarAccessNode):
-                if not isinstance(owner, ClassInstance):
+                if isinstance(owner, ClassInstance):
+                    field_name = child_node.var_name_token.value
+                    if field_name not in owner.fields:
+                        return res.failure(exception.NameErrorForFC(
+                            child_node.pos_start, child_node.pos_end,
+                            f"'{field_name}' is not defined in '{owner.group.name}'"))
+
+                    if field_name.startswith("_") and not self.can_touch_private(owner):
+                        return res.failure(exception.NameErrorForFC(
+                            child_node.pos_start, child_node.pos_end,
+                            f"'{field_name}' is private to '{owner.group.name}'"))
+
+                    owner = owner.fields[field_name]
                     continue
 
-                field_name = child_node.var_name_token.value
-                if field_name not in owner.fields:
-                    return res.failure(exception.NameErrorForFC(
-                        child_node.pos_start, child_node.pos_end,
-                        f"'{field_name}' is not defined in '{owner.group.name}'"))
-
-                if field_name.startswith("_") and not self.can_touch_private(owner):
-                    return res.failure(exception.NameErrorForFC(
-                        child_node.pos_start, child_node.pos_end,
-                        f"'{field_name}' is private to '{owner.group.name}'"))
-
-                owner = owner.fields[field_name]
+                # Python 对象的属性交给兼容层去取，取回来还是 EPScript 值
+                if hasattr(owner, "get_attribute"):
+                    try:
+                        owner = owner.get_attribute(child_node.var_name_token.value)
+                    except AttributeError:
+                        return res.failure(exception.NameErrorForFC(
+                            child_node.pos_start, child_node.pos_end,
+                            f"'{child_node.var_name_token.value}' is not defined on {owner!r}"))
                 continue
 
             if isinstance(child_node, parser.nodes.FunctionCallNode):

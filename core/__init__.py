@@ -1,5 +1,6 @@
 from . import interpreter
 from . import exception
+from . import bridge
 
 
 def interpret(syntax: str, support_chinese_keyword: bool, quote_file: str, quote_module: str):

@@ -800,6 +800,65 @@ class Parser:
             self.current_token.pos_end.copy()
         ))
 
+    def import_statement(self):
+        res = ParserResult()
+        pos_start = self.current_token.pos_start.copy()
+
+        if not (self.current_token.matches(token.tokens.KEYWORD, token.tokens.KWLIST_EN[8]) or
+                self.current_token.matches(token.tokens.KEYWORD, token.tokens.KWLIST_ZH[8])):
+            return res.failure(exception.SyntaxErrorForFC(
+                self.current_token.pos_start, self.current_token.pos_end,
+                "Expected 'from'"
+            ))
+        res.register(self.advance())
+
+        # 模块可以写成标识符，也可以写成字符串路径，后者才带得动目录
+        if self.current_token.type not in (token.tokens.VARIABLE, token.tokens.STRING):
+            return res.failure(exception.SyntaxErrorForFC(
+                self.current_token.pos_start, self.current_token.pos_end,
+                "Expected module name or path"
+            ))
+        package_token = self.current_token
+        res.register(self.advance())
+
+        if not (self.current_token.matches(token.tokens.KEYWORD, token.tokens.KWLIST_EN[21]) or
+                self.current_token.matches(token.tokens.KEYWORD, token.tokens.KWLIST_ZH[21])):
+            return res.failure(exception.SyntaxErrorForFC(
+                self.current_token.pos_start, self.current_token.pos_end,
+                "Expected 'import'"
+            ))
+        res.register(self.advance())
+
+        module_names = []
+        while True:
+            if self.current_token.type != token.tokens.VARIABLE:
+                return res.failure(exception.SyntaxErrorForFC(
+                    self.current_token.pos_start, self.current_token.pos_end,
+                    "Expected a name to import"
+                ))
+            name_token = self.current_token
+            res.register(self.advance())
+
+            alias_token = None
+            if self.current_token.matches(token.tokens.KEYWORD, token.tokens.KWLIST_EN[22]) or \
+                    self.current_token.matches(token.tokens.KEYWORD, token.tokens.KWLIST_ZH[22]):
+                res.register(self.advance())
+                if self.current_token.type != token.tokens.VARIABLE:
+                    return res.failure(exception.SyntaxErrorForFC(
+                        self.current_token.pos_start, self.current_token.pos_end,
+                        "Expected alias name"
+                    ))
+                alias_token = self.current_token
+                res.register(self.advance())
+
+            module_names.append((name_token, alias_token))
+            if self.current_token.type != token.tokens.COMMA:
+                break
+            res.register(self.advance())
+
+        return res.success(nodes.ImportNode(
+            package_token, module_names, pos_start, self.current_token.pos_start.copy()))
+
     def statement(self):
         res = ParserResult()
         pos_start = self.current_token.pos_start.copy()
@@ -821,6 +880,10 @@ class Parser:
                 self.current_token.matches(token.tokens.KEYWORD, token.tokens.KWLIST_ZH[12]):
             res.register(self.advance())
             return res.success(nodes.BreakNode(pos_start, self.current_token.pos_start.copy()))
+
+        if self.current_token.matches(token.tokens.KEYWORD, token.tokens.KWLIST_EN[8]) or \
+                self.current_token.matches(token.tokens.KEYWORD, token.tokens.KWLIST_ZH[8]):
+            return self.import_statement()
 
         expr = res.register(self.condition())
         if res.error:
