@@ -8,6 +8,8 @@ import pathlib
 import random
 import traceback
 from abc import abstractmethod
+from collections import OrderedDict
+from functools import lru_cache
 from typing import Any, Self
 
 from .. import cache, exception, libs, parser, token
@@ -35,33 +37,69 @@ class ContinueSignal(ControlFlowSignal):
     pass
 
 
-PARSE_CACHE = {}
+PARSE_CACHE = OrderedDict()
+PARSE_CACHE_LIMIT = 128
+SOURCE_CACHE_LIMIT = 32
+MAX_CACHED_SOURCE_CHARS = 262_144
 
 
 MEMORY_TOP = 0
 DEFAULT_DECIMAL_PRECISION = 28
+_UNSET_FIELD = object()
+
+
+def _parse_source_uncached(
+    syntax: str, support_chinese: bool, quote_file: str, quote_module: str
+) -> tuple[exception.BaseExceptionForFC | None, Any | None]:
+    error, tokens = token.Lexer(
+        syntax, support_chinese, quote_file, quote_module
+    ).make_token()
+    if error is not None:
+        return error, None
+    if len(tokens) == 1:
+        return None, None
+    parsed = parser.Parser(tokens).parse()
+    return parsed.error, parsed.node
+
+
+@lru_cache(maxsize=SOURCE_CACHE_LIMIT)
+def _parse_source_cached(
+    syntax: str, support_chinese: bool, quote_file: str, quote_module: str
+) -> tuple[exception.BaseExceptionForFC | None, Any | None]:
+    return _parse_source_uncached(syntax, support_chinese, quote_file, quote_module)
+
+
+def _parse_source(
+    syntax: str, support_chinese: bool, quote_file: str, quote_module: str
+) -> tuple[exception.BaseExceptionForFC | None, Any | None]:
+    if len(syntax) > MAX_CACHED_SOURCE_CHARS:
+        return _parse_source_uncached(syntax, support_chinese, quote_file, quote_module)
+    return _parse_source_cached(syntax, support_chinese, quote_file, quote_module)
 
 
 def compile_file(path: Any, support_chinese: Any, module_name: Any) -> Any:
     stat = os.stat(path)
-    key = (os.path.abspath(path), stat.st_mtime_ns, stat.st_size, support_chinese)
+    key = (
+        os.path.abspath(path),
+        stat.st_mtime_ns,
+        stat.st_size,
+        support_chinese,
+        module_name,
+    )
     cached = PARSE_CACHE.get(key)
     if cached is not None:
+        PARSE_CACHE.move_to_end(key)
         return key, cached
 
     with open(path, "r", encoding="utf-8") as handle:
         code = handle.read()
 
-    error, tokens = token.Lexer(code, support_chinese, path, module_name).make_token()
-    if error is not None:
-        cached = (error, None)
-    elif len(tokens) == 1:
-        cached = (None, None)
-    else:
-        parsed = parser.Parser(tokens).parse()
-        cached = (parsed.error, parsed.node)
+    cached = _parse_source(code, support_chinese, path, module_name)
 
     PARSE_CACHE[key] = cached
+    PARSE_CACHE.move_to_end(key)
+    while len(PARSE_CACHE) > PARSE_CACHE_LIMIT:
+        PARSE_CACHE.popitem(last=False)
     return key, cached
 
 
@@ -151,6 +189,15 @@ class SymbolTable:
         return None
 
 
+def _plain_integer(value: str) -> int | None:
+    if not value:
+        return None
+    digits = value[1:] if value[0] in "+-" else value
+    if not digits or not digits.isascii() or not digits.isdigit():
+        return None
+    return int(value)
+
+
 def _function_body_features(body_node: Any) -> tuple[bool, bool, bool]:
     start_pos = getattr(body_node, "pos_start", None)
     end_pos = getattr(body_node, "pos_end", None)
@@ -167,6 +214,83 @@ def _function_body_features(body_node: Any) -> tuple[bool, bool, bool]:
         return True, True, True
     body = source[start_pos.index : end_pos.index]
     return "self" in body, "自身" in body, "super" in body or "父类" in body
+
+
+def _function_frame_reusable(body_node: Any) -> bool:
+    if type(body_node).__module__ != parser.nodes.__name__:
+        return False
+
+    unsafe_nodes = (
+        parser.nodes.FunctionCallNode,
+        parser.nodes.ImportNode,
+        parser.nodes.AddressNode,
+        parser.nodes.DerefNode,
+        parser.nodes.PointerAssignNode,
+    )
+    stack = [body_node]
+    visited = set()
+    while stack:
+        current = stack.pop()
+        if current is None:
+            continue
+        if isinstance(current, unsafe_nodes):
+            return False
+        if isinstance(current, (list, tuple)):
+            stack.extend(reversed(current))
+            continue
+        if isinstance(current, dict):
+            stack.extend(current.keys())
+            stack.extend(current.values())
+            continue
+        if type(current).__module__ != parser.nodes.__name__:
+            continue
+        identity = id(current)
+        if identity in visited:
+            continue
+        visited.add(identity)
+        slots = type(current).__slots__
+        if isinstance(slots, str):
+            slots = (slots,)
+        for name in slots:
+            if name not in ("pos_start", "pos_end", "fold_cache", "state_cache_info"):
+                stack.append(getattr(current, name, None))
+    return True
+
+
+def _assigned_instance_fields(methods: Any) -> list[str]:
+    fields = []
+    seen_fields = set()
+    visited = set()
+    stack = [method.body_node for method in methods]
+    while stack:
+        current = stack.pop()
+        if current is None:
+            continue
+        if isinstance(current, (list, tuple)):
+            stack.extend(reversed(current))
+            continue
+        if type(current).__module__ != parser.nodes.__name__:
+            continue
+        identity = id(current)
+        if identity in visited:
+            continue
+        visited.add(identity)
+        if isinstance(current, parser.nodes.AttributeAssignNode):
+            owner = current.object_node
+            if isinstance(
+                owner, parser.nodes.VarAccessNode
+            ) and owner.var_name_token.value in ("self", "自身"):
+                name = current.attribute_name_token.value
+                if name not in seen_fields:
+                    seen_fields.add(name)
+                    fields.append(name)
+        slots = type(current).__slots__
+        if isinstance(slots, str):
+            slots = (slots,)
+        for name in reversed(slots):
+            if name not in ("pos_start", "pos_end", "fold_cache", "state_cache_info"):
+                stack.append(getattr(current, name, None))
+    return fields
 
 
 def _unsupported_operator_message(
@@ -401,6 +525,7 @@ class Function(BaseFunction):
         "memoize",
         "cache_signature",
         "body_features",
+        "frame_reusable",
     )
 
     def __init__(
@@ -416,6 +541,7 @@ class Function(BaseFunction):
         memoize: Any = False,
         cache_signature: Any = None,
         body_features: tuple[bool, bool, bool] | None = None,
+        frame_reusable: bool | None = None,
     ) -> None:
         super().__init__(name)
         self.value = f"<Function {self.name} @ self>"
@@ -434,9 +560,21 @@ class Function(BaseFunction):
             if body_features is None
             else body_features
         )
+        self.frame_reusable = (
+            _function_frame_reusable(body_node)
+            if frame_reusable is None
+            else frame_reusable
+        )
 
-    def execute(self: Self, args: Any, parent_symbol: Any) -> Any:
-        return self.execute_method(args, parent_symbol, None)
+    def execute(
+        self: Self,
+        args: Any,
+        parent_symbol: Any,
+        interpreter_context: Interpreter | None = None,
+    ) -> Any:
+        return self.execute_method(
+            args, parent_symbol, None, interpreter_context=interpreter_context
+        )
 
     def execute_method(
         self: Self,
@@ -445,6 +583,7 @@ class Function(BaseFunction):
         instance: Any,
         owner_class: Any = None,
         discard_result: bool = False,
+        interpreter_context: Interpreter | None = None,
     ) -> Any:
         memo_key = None
         if (
@@ -463,7 +602,16 @@ class Function(BaseFunction):
                     if cached_value is not None:
                         return cached_value
 
-        interpreter = Interpreter()
+        interpreter = (
+            Interpreter() if interpreter_context is None else interpreter_context
+        )
+        previous_context = None
+        if interpreter_context is not None:
+            previous_context = (
+                interpreter.owner_class,
+                interpreter.politeness,
+                interpreter.politeness_enabled,
+            )
         interpreter.owner_class = owner_class
         interpreter.politeness_enabled = self.politeness_enabled
 
@@ -474,32 +622,53 @@ class Function(BaseFunction):
         else:
             interpreter.politeness = 0
 
-        exec_ctx = self.generate_new_context(
-            self.closure if self.closure is not None else parent_symbol
-        )
-
-        self.check_and_populate_args(self.arg_names, args, exec_ctx)
-
-        if instance is not None:
-            uses_self, uses_chinese_self, uses_super = self.body_features
-            if uses_self:
-                exec_ctx.set("self", instance)
-            if uses_chinese_self:
-                exec_ctx.set("自身", instance)
-            if uses_super:
-                proxy = SuperProxy(
-                    instance, owner_class.parent if owner_class is not None else None
-                )
-                exec_ctx.set("super", proxy)
-                exec_ctx.set("父类", proxy)
-
+        frame = None
+        pooled_frame = False
         result = None
         try:
-            interpreter.visit(
-                self.body_node, exec_ctx, self.support_chinese, self.father_call
-            )
-        except ReturnSignal as signal:
-            result = signal.value
+            if self.frame_reusable:
+                frame = interpreter.acquire_call_frame(
+                    self.closure if self.closure is not None else parent_symbol
+                )
+                pooled_frame = True
+            else:
+                frame = self.generate_new_context(
+                    self.closure if self.closure is not None else parent_symbol
+                )
+
+            self.check_and_populate_args(self.arg_names, args, frame)
+
+            if instance is not None:
+                uses_self, uses_chinese_self, uses_super = self.body_features
+                if uses_self:
+                    frame.set("self", instance)
+                if uses_chinese_self:
+                    frame.set("自身", instance)
+                if uses_super:
+                    proxy = SuperProxy(
+                        instance,
+                        owner_class.parent if owner_class is not None else None,
+                    )
+                    frame.set("super", proxy)
+                    frame.set("父类", proxy)
+
+            try:
+                interpreter.visit(
+                    self.body_node, frame, self.support_chinese, self.father_call
+                )
+            except ReturnSignal as signal:
+                result = signal.value
+        finally:
+            try:
+                if pooled_frame and frame is not None:
+                    interpreter.release_call_frame(frame)
+            finally:
+                if previous_context is not None:
+                    (
+                        interpreter.owner_class,
+                        interpreter.politeness,
+                        interpreter.politeness_enabled,
+                    ) = previous_context
 
         if memo_key is not None:
             cache_result = Boolean(None) if result is None else result
@@ -524,6 +693,7 @@ class Function(BaseFunction):
             self.memoize,
             self.cache_signature,
             self.body_features,
+            self.frame_reusable,
         )
         copy.set_pos(self.start_pos, self.end_pos)
         return copy
@@ -542,6 +712,7 @@ class Class(BaseDataStructure):
         "value",
         "method_cache",
         "static_cache",
+        "field_layout",
     )
 
     def __init__(
@@ -558,6 +729,10 @@ class Class(BaseDataStructure):
         self.statics = statics or {}
         self.abstract_names = abstract_names or set()
         self.parent = parent
+        self.field_layout = dict(parent.field_layout) if parent is not None else {}
+        for field_name in _assigned_instance_fields(self.methods.values()):
+            if field_name not in self.field_layout:
+                self.field_layout[field_name] = len(self.field_layout)
         self.value = f"<Class {self.name}>"
         self.start_pos = self.end_pos = None
 
@@ -618,7 +793,12 @@ class Class(BaseDataStructure):
                 missing.append(name)
         return missing
 
-    def execute(self: Self, args: Any, parent_symbol: Any) -> Any:
+    def execute(
+        self: Self,
+        args: Any,
+        parent_symbol: Any,
+        interpreter_context: Interpreter | None = None,
+    ) -> Any:
         missing = self.missing_abstracts()
         if missing:
             raise exception.TypeErrorForFC(
@@ -644,7 +824,12 @@ class Class(BaseDataStructure):
             return instance
 
         initializer.execute_method(
-            args, parent_symbol, instance, owner_group, discard_result=True
+            args,
+            parent_symbol,
+            instance,
+            owner_group,
+            discard_result=True,
+            interpreter_context=interpreter_context,
         )
         return instance
 
@@ -680,14 +865,57 @@ class SuperProxy(BaseDataStructure):
 
 
 class ClassInstance(BaseDataStructure):
-    __slots__ = ("group", "fields", "value")
+    __slots__ = ("group", "field_values", "_fields", "_fields_materialized", "value")
 
     def __init__(self: Self, group: Class) -> None:
         super().__init__(self)
         self.group = group
-        self.fields = {}
+        self.field_values = [_UNSET_FIELD] * len(group.field_layout)
+        self._fields = None
+        self._fields_materialized = False
         self.value = f"<{group.name} instance>"
         self.start_pos = self.end_pos = None
+
+    @property
+    def fields(self: Self) -> dict[str, Any]:
+        if self._fields is None:
+            self._fields = {}
+        if not self._fields_materialized:
+            for name, index in self.group.field_layout.items():
+                value = self.field_values[index]
+                if value is not _UNSET_FIELD and name not in self._fields:
+                    self._fields[name] = value
+            self.field_values = []
+            self._fields_materialized = True
+        return self._fields
+
+    @fields.setter
+    def fields(self: Self, values: dict[str, Any]) -> None:
+        self._fields = values
+        self.field_values = []
+        self._fields_materialized = True
+
+    def get_field(self: Self, name: str) -> Any:
+        if self._fields is not None:
+            value = self._fields.get(name, _UNSET_FIELD)
+            if value is not _UNSET_FIELD or self._fields_materialized:
+                return value
+        index = self.group.field_layout.get(name)
+        if index is not None:
+            return self.field_values[index]
+        return _UNSET_FIELD
+
+    def set_field(self: Self, name: str, value: Any) -> None:
+        if self._fields_materialized:
+            self._fields[name] = value
+            return
+        index = self.group.field_layout.get(name)
+        if index is not None:
+            self.field_values[index] = value
+            return
+        if self._fields is None:
+            self._fields = {}
+        self._fields[name] = value
 
     def execute(self: Self, args: Any, parent_symbol: Any) -> None:
         raise exception.TypeErrorForFC(
@@ -707,8 +935,9 @@ class ClassInstance(BaseDataStructure):
         return True
 
     def copy(self: Self) -> Any:
+        fields = self.fields
         copy = ClassInstance(self.group)
-        copy.fields = self.fields
+        copy.fields = fields
         copy.set_pos(self.start_pos, self.end_pos)
         return copy
 
@@ -1525,6 +1754,13 @@ class Integer(BaseDataStructure):
                     ),
                 )
             )
+        if isinstance(other, Integer):
+            left = _plain_integer(self.value)
+            right = _plain_integer(other.value)
+            if left is not None and right is not None:
+                return Integer(left + right).set_pos(
+                    self.start_pos, other.end_pos
+                ), None
         if isinstance(other, Float):
             with decimal.localcontext() as context:
                 context.prec = max(DEFAULT_DECIMAL_PRECISION, other.prec)
@@ -1546,6 +1782,13 @@ class Integer(BaseDataStructure):
                     ),
                 )
             )
+        if isinstance(other, Integer):
+            left = _plain_integer(self.value)
+            right = _plain_integer(other.value)
+            if left is not None and right is not None:
+                return Integer(left - right).set_pos(
+                    self.start_pos, other.end_pos
+                ), None
         if isinstance(other, Float):
             with decimal.localcontext() as context:
                 context.prec = max(DEFAULT_DECIMAL_PRECISION, other.prec)
@@ -1561,6 +1804,13 @@ class Integer(BaseDataStructure):
             return String(int(self.value) * other.value).set_pos(
                 self.start_pos, other.end_pos
             ), None
+        if isinstance(other, Integer):
+            left = _plain_integer(self.value)
+            right = _plain_integer(other.value)
+            if left is not None and right is not None:
+                return Integer(left * right).set_pos(
+                    self.start_pos, other.end_pos
+                ), None
         if isinstance(other, Float):
             with decimal.localcontext() as context:
                 context.prec = max(DEFAULT_DECIMAL_PRECISION, other.prec)
@@ -1582,6 +1832,22 @@ class Integer(BaseDataStructure):
                     ),
                 )
             )
+        if isinstance(other, Integer):
+            left = _plain_integer(self.value)
+            right = _plain_integer(other.value)
+            if left is not None and right is not None:
+                if right == 0:
+                    return None, RuntimeResult().failure(
+                        exception.ValueErrorForFC(
+                            other.start_pos,
+                            other.end_pos,
+                            "Divide by zero (disagreed dividend is 0)",
+                        )
+                    )
+                if left % right == 0:
+                    return Integer(left // right).set_pos(
+                        self.start_pos, other.end_pos
+                    ), None
         if decimal.Decimal(other.value) == 0:
             return None, RuntimeResult().failure(
                 exception.ValueErrorForFC(
@@ -1611,6 +1877,11 @@ class Integer(BaseDataStructure):
                     ),
                 )
             )
+        if isinstance(other, Integer):
+            left = _plain_integer(self.value)
+            right = _plain_integer(other.value)
+            if left is not None and right is not None and right >= 0:
+                return Integer(left**right).set_pos(self.start_pos, other.end_pos), None
         if isinstance(other, Float):
             with decimal.localcontext() as context:
                 context.prec = max(DEFAULT_DECIMAL_PRECISION, other.prec)
@@ -1632,6 +1903,23 @@ class Integer(BaseDataStructure):
                     ),
                 )
             )
+        if isinstance(other, Integer):
+            left = _plain_integer(self.value)
+            right = _plain_integer(other.value)
+            if left is not None and right is not None:
+                if right == 0:
+                    return None, RuntimeResult().failure(
+                        exception.ValueErrorForFC(
+                            other.start_pos,
+                            other.end_pos,
+                            "Module by zero (disagreed module is 0)",
+                        )
+                    )
+                quotient = abs(left) // abs(right)
+                if (left < 0) != (right < 0):
+                    quotient = -quotient
+                remainder = left - quotient * right
+                return Integer(remainder).set_pos(self.start_pos, other.end_pos), None
         if decimal.Decimal(other.value) == 0:
             return None, RuntimeResult().failure(
                 exception.ValueErrorForFC(
@@ -1650,6 +1938,13 @@ class Integer(BaseDataStructure):
 
     def eq_to(self: Self, other: Any) -> Any:
 
+        if isinstance(other, Integer):
+            left = _plain_integer(self.value)
+            right = _plain_integer(other.value)
+            if left is not None and right is not None:
+                return Boolean(left == right).set_pos(
+                    self.start_pos, other.end_pos
+                ), None
         if isinstance(other, Float) or isinstance(other, Integer):
             return Boolean(
                 decimal.Decimal(self.value) == decimal.Decimal(other.value)
@@ -1657,6 +1952,13 @@ class Integer(BaseDataStructure):
         return super().eq_to(other)
 
     def ne_to(self: Self, other: Any) -> Any:
+        if isinstance(other, Integer):
+            left = _plain_integer(self.value)
+            right = _plain_integer(other.value)
+            if left is not None and right is not None:
+                return Boolean(left != right).set_pos(
+                    self.start_pos, other.end_pos
+                ), None
         if isinstance(other, Float) or isinstance(other, Integer):
             return Boolean(
                 decimal.Decimal(self.value) != decimal.Decimal(other.value)
@@ -1664,6 +1966,13 @@ class Integer(BaseDataStructure):
         return super().ne_to(other)
 
     def gt_to(self: Self, other: Any) -> Any:
+        if isinstance(other, Integer):
+            left = _plain_integer(self.value)
+            right = _plain_integer(other.value)
+            if left is not None and right is not None:
+                return Boolean(left > right).set_pos(
+                    self.start_pos, other.end_pos
+                ), None
         if isinstance(other, Float) or isinstance(other, Integer):
             return Boolean(
                 decimal.Decimal(self.value) > decimal.Decimal(other.value)
@@ -1680,6 +1989,13 @@ class Integer(BaseDataStructure):
             )
 
     def lt_to(self: Self, other: Any) -> Any:
+        if isinstance(other, Integer):
+            left = _plain_integer(self.value)
+            right = _plain_integer(other.value)
+            if left is not None and right is not None:
+                return Boolean(left < right).set_pos(
+                    self.start_pos, other.end_pos
+                ), None
         if isinstance(other, Float) or isinstance(other, Integer):
             return Boolean(
                 decimal.Decimal(self.value) < decimal.Decimal(other.value)
@@ -1696,6 +2012,13 @@ class Integer(BaseDataStructure):
             )
 
     def gte_to(self: Self, other: Any) -> Any:
+        if isinstance(other, Integer):
+            left = _plain_integer(self.value)
+            right = _plain_integer(other.value)
+            if left is not None and right is not None:
+                return Boolean(left >= right).set_pos(
+                    self.start_pos, other.end_pos
+                ), None
         if isinstance(other, Float) or isinstance(other, Integer):
             return Boolean(
                 decimal.Decimal(self.value) >= decimal.Decimal(other.value)
@@ -1712,6 +2035,13 @@ class Integer(BaseDataStructure):
             )
 
     def lte_to(self: Self, other: Any) -> Any:
+        if isinstance(other, Integer):
+            left = _plain_integer(self.value)
+            right = _plain_integer(other.value)
+            if left is not None and right is not None:
+                return Boolean(left <= right).set_pos(
+                    self.start_pos, other.end_pos
+                ), None
         if isinstance(other, Float) or isinstance(other, Integer):
             return Boolean(
                 decimal.Decimal(self.value) <= decimal.Decimal(other.value)
@@ -1728,12 +2058,10 @@ class Integer(BaseDataStructure):
             )
 
     def is_true(self: Self) -> bool:
-        if decimal.Decimal(self.value) == decimal.Decimal("0") or decimal.Decimal(
-            self.value
-        ) == decimal.Decimal("0.0"):
-            return False
-        else:
-            return True
+        integer = _plain_integer(self.value)
+        if integer is not None:
+            return integer != 0
+        return decimal.Decimal(self.value) != 0
 
     def __repr__(self: Self) -> str:
         return f"{self.value}"
@@ -2158,6 +2486,33 @@ class Interpreter:
     active_politeness = 0
 
     _visitors = {}
+
+    def __init__(self: Self) -> None:
+        self._call_frames: list[SymbolTable] = []
+        self._call_depth = 0
+
+    def acquire_call_frame(self: Self, parent: Any) -> SymbolTable:
+        index = self._call_depth
+        if index == len(self._call_frames):
+            frame = SymbolTable()
+            self._call_frames.append(frame)
+        else:
+            frame = self._call_frames[index]
+        frame.symbol_table.clear()
+        frame.import_cache.clear()
+        frame.parent = parent
+        frame.is_module = False
+        self._call_depth += 1
+        return frame
+
+    def release_call_frame(self: Self, frame: SymbolTable) -> None:
+        index = self._call_depth - 1
+        if index < 0 or self._call_frames[index] is not frame:
+            raise RuntimeError("Function call frames must be released in order")
+        frame.symbol_table.clear()
+        frame.import_cache.clear()
+        frame.parent = None
+        self._call_depth = index
 
     def visit(
         self: Self,
@@ -2589,7 +2944,7 @@ class Interpreter:
         if isinstance(evaluated_value, BaseNullCallBackButValue):
             evaluated_value = evaluated_value.copy_value
 
-        owner.fields[attribute_name] = evaluated_value
+        owner.set_field(attribute_name, evaluated_value)
         return BaseNullCallBackButValue(evaluated_value)
 
     def call_value_method(
@@ -2617,7 +2972,9 @@ class Interpreter:
                     f"Method '{method_name}' is private to '{owner.group.name}'",
                 )
 
-            return method.execute_method(args, symbol, owner, owner_group)
+            return method.execute_method(
+                args, symbol, owner, owner_group, interpreter_context=self
+            )
 
         if isinstance(owner, Class):
             owner_group, static = owner.find_static(method_name)
@@ -2635,7 +2992,7 @@ class Interpreter:
                     f"Static method '{method_name}' is not defined in '{owner.name}'",
                 )
 
-            return static.execute_method(args, symbol, None)
+            return static.execute_method(args, symbol, None, interpreter_context=self)
 
         if isinstance(owner, SuperProxy):
             owner_group, method = (
@@ -2651,7 +3008,13 @@ class Interpreter:
                     f"'{owner.instance.group.name}'",
                 )
 
-            return method.execute_method(args, symbol, owner.instance, owner_group)
+            return method.execute_method(
+                args,
+                symbol,
+                owner.instance,
+                owner_group,
+                interpreter_context=self,
+            )
 
         if isinstance(owner, Dict):
             return owner.call_method(
@@ -2693,7 +3056,8 @@ class Interpreter:
             if isinstance(child_node, parser.nodes.VarAccessNode):
                 if isinstance(owner, ClassInstance):
                     field_name = child_node.var_name_token.value
-                    if field_name not in owner.fields:
+                    field_value = owner.get_field(field_name)
+                    if field_value is _UNSET_FIELD:
                         raise exception.NameErrorForFC(
                             child_node.pos_start,
                             child_node.pos_end,
@@ -2707,7 +3071,7 @@ class Interpreter:
                             f"'{field_name}' is private to '{owner.group.name}'",
                         )
 
-                    owner = owner.fields[field_name]
+                    owner = field_value
                     continue
 
                 if hasattr(owner, "get_attribute"):
@@ -2760,7 +3124,12 @@ class Interpreter:
             for arg_node in node.arg_nodes
         ]
 
-        return_value = value_to_call.execute(args, symbol)
+        if isinstance(value_to_call, Function):
+            return_value = value_to_call.execute(args, symbol, self)
+        elif isinstance(value_to_call, Class):
+            return_value = value_to_call.execute(args, symbol, self)
+        else:
+            return_value = value_to_call.execute(args, symbol)
         return return_value.set_pos(node.pos_start, node.pos_end)
 
     def literal_integer(self: Self, node: Any) -> Any:
@@ -3818,24 +4187,18 @@ def run(
     if politeness_enabled is None:
         politeness_enabled = POLITENESS_ENABLED
 
-    error, tokens = token.Lexer(
+    error, ast_node = _parse_source(
         syntax_, support_chinese_keyword, quote_file, quote_module
-    ).make_token()
-
-    if len(tokens) == 1:
-        return RuntimeResult().success(BaseNullCallBackButValue(None))
-    if error:
+    )
+    if error is not None:
         return error
-
-    parser_ = parser.Parser(tokens)
-    ast = parser_.parse()
-    if ast.error:
-        return ast.error
+    if ast_node is None:
+        return RuntimeResult().success(BaseNullCallBackButValue(None))
 
     try:
         interpreter_ = Interpreter()
         interpreter_.politeness_enabled = bool(politeness_enabled)
-        value = interpreter_.visit(ast.node, symbol, support_chinese_keyword, None)
+        value = interpreter_.visit(ast_node, symbol, support_chinese_keyword, None)
     except exception.BaseExceptionForFC as failure:
         return failure
     except (ReturnSignal, BreakSignal, ContinueSignal):

@@ -1,9 +1,12 @@
+import gzip
 import json
 import os
+import zlib
 from collections import OrderedDict
 from typing import Any
 
 CACHE_VERSION = 1
+COMPRESSION_THRESHOLD = 4096
 
 CACHE_PATH = os.path.abspath(
     os.environ.get("EPSCRIPT_CACHE_PATH") or ".epscript_cache.json"
@@ -90,9 +93,14 @@ def _load() -> None:
     _LOADED = True
 
     try:
-        with open(CACHE_PATH, "r", encoding="utf-8") as handle:
-            payload = json.load(handle)
-    except (OSError, ValueError):
+        with open(CACHE_PATH, "rb") as handle:
+            data = handle.read()
+        compressed = data.startswith(b"\x1f\x8b")
+        migrate = not compressed and len(data) >= COMPRESSION_THRESHOLD
+        if compressed:
+            data = gzip.decompress(data)
+        payload = json.loads(data.decode("utf-8"))
+    except (OSError, ValueError, EOFError, zlib.error):
         return
 
     if not isinstance(payload, dict) or payload.get("version") != CACHE_VERSION:
@@ -108,17 +116,25 @@ def _load() -> None:
     if MAX_SIZE > 0:
         while len(_ENTRIES) > MAX_SIZE:
             _ENTRIES.popitem(last=False)
+    if migrate:
+        _save()
 
 
 def _save() -> None:
     payload = {"version": CACHE_VERSION, "loops": dict(_ENTRIES)}
+    data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode(
+        "utf-8"
+    )
+    if len(data) >= COMPRESSION_THRESHOLD:
+        data = gzip.compress(data, compresslevel=1, mtime=0)
+
     temporary = CACHE_PATH + ".tmp"
     try:
         directory = os.path.dirname(CACHE_PATH)
         if directory:
             os.makedirs(directory, exist_ok=True)
-        with open(temporary, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, ensure_ascii=False)
+        with open(temporary, "wb") as handle:
+            handle.write(data)
         os.replace(temporary, CACHE_PATH)
     except OSError:
         try:
