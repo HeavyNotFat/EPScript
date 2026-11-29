@@ -1,0 +1,19 @@
+from clock import get_time
+
+class Pointer {
+    function init(x, y) {
+        self.x = x
+        self.y = y
+    }
+}
+
+var t1 = get_time()
+var s = 0.0
+var i = 0
+while (i < 500) {
+    var p = Pointer(i * 1.0, i * 2.0)
+    s = s + p.x
+    i = i + 1
+}
+var t2 = get_time()
+output(t2 - t1)

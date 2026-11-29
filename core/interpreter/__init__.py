@@ -39,6 +39,7 @@ PARSE_CACHE = {}
 
 
 MEMORY_TOP = 0
+DEFAULT_DECIMAL_PRECISION = 28
 
 
 def compile_file(path: Any, support_chinese: Any, module_name: Any) -> Any:
@@ -129,12 +130,13 @@ class RuntimeResult:
 
 
 class SymbolTable:
-    __slots__ = ("symbol_table", "parent", "is_module")
+    __slots__ = ("symbol_table", "parent", "is_module", "import_cache")
 
     def __init__(self: Self, parent: Any = None, is_module: bool = False) -> None:
         self.symbol_table = {}
         self.parent = parent
         self.is_module = is_module
+        self.import_cache: dict[tuple[str, Any], tuple[str, int, int, SymbolTable]] = {}
 
     def set(self: Self, name: Any, value: Any) -> None:
         self.symbol_table[name] = value
@@ -147,6 +149,24 @@ class SymbolTable:
                 return value
             table = table.parent
         return None
+
+
+def _function_body_features(body_node: Any) -> tuple[bool, bool, bool]:
+    start_pos = getattr(body_node, "pos_start", None)
+    end_pos = getattr(body_node, "pos_end", None)
+    if start_pos is None or end_pos is None:
+        return True, True, True
+    source = start_pos.code
+    if (
+        source is None
+        or source != end_pos.code
+        or start_pos.index < 0
+        or end_pos.index < start_pos.index
+        or end_pos.index > len(source)
+    ):
+        return True, True, True
+    body = source[start_pos.index : end_pos.index]
+    return "self" in body, "自身" in body, "super" in body or "父类" in body
 
 
 def _unsupported_operator_message(
@@ -380,6 +400,7 @@ class Function(BaseFunction):
         "politeness_enabled",
         "memoize",
         "cache_signature",
+        "body_features",
     )
 
     def __init__(
@@ -394,6 +415,7 @@ class Function(BaseFunction):
         politeness_enabled: Any = False,
         memoize: Any = False,
         cache_signature: Any = None,
+        body_features: tuple[bool, bool, bool] | None = None,
     ) -> None:
         super().__init__(name)
         self.value = f"<Function {self.name} @ self>"
@@ -407,6 +429,11 @@ class Function(BaseFunction):
         self.politeness_enabled = politeness_enabled
         self.memoize = memoize
         self.cache_signature = cache_signature
+        self.body_features = (
+            _function_body_features(body_node)
+            if body_features is None
+            else body_features
+        )
 
     def execute(self: Self, args: Any, parent_symbol: Any) -> Any:
         return self.execute_method(args, parent_symbol, None)
@@ -417,6 +444,7 @@ class Function(BaseFunction):
         parent_symbol: Any,
         instance: Any,
         owner_class: Any = None,
+        discard_result: bool = False,
     ) -> Any:
         memo_key = None
         if (
@@ -453,16 +481,19 @@ class Function(BaseFunction):
         self.check_and_populate_args(self.arg_names, args, exec_ctx)
 
         if instance is not None:
-            exec_ctx.set("self", instance)
-            exec_ctx.set("自身", instance)
+            uses_self, uses_chinese_self, uses_super = self.body_features
+            if uses_self:
+                exec_ctx.set("self", instance)
+            if uses_chinese_self:
+                exec_ctx.set("自身", instance)
+            if uses_super:
+                proxy = SuperProxy(
+                    instance, owner_class.parent if owner_class is not None else None
+                )
+                exec_ctx.set("super", proxy)
+                exec_ctx.set("父类", proxy)
 
-            proxy = SuperProxy(
-                instance, owner_class.parent if owner_class is not None else None
-            )
-            exec_ctx.set("super", proxy)
-            exec_ctx.set("父类", proxy)
-
-        result = Boolean(None)
+        result = None
         try:
             interpreter.visit(
                 self.body_node, exec_ctx, self.support_chinese, self.father_call
@@ -471,11 +502,14 @@ class Function(BaseFunction):
             result = signal.value
 
         if memo_key is not None:
-            encoded = Interpreter.encode_cache_value(result)
+            cache_result = Boolean(None) if result is None else result
+            encoded = Interpreter.encode_cache_value(cache_result)
             if encoded is not None:
                 cache.put(memo_key, encoded)
 
-        return result
+        if result is None and discard_result:
+            return None
+        return Boolean(None) if result is None else result
 
     def copy(self: Self) -> Any:
         copy = Function(
@@ -489,6 +523,7 @@ class Function(BaseFunction):
             self.politeness_enabled,
             self.memoize,
             self.cache_signature,
+            self.body_features,
         )
         copy.set_pos(self.start_pos, self.end_pos)
         return copy
@@ -608,7 +643,9 @@ class Class(BaseDataStructure):
                 )
             return instance
 
-        initializer.execute_method(args, parent_symbol, instance, owner_group)
+        initializer.execute_method(
+            args, parent_symbol, instance, owner_group, discard_result=True
+        )
         return instance
 
     def is_true(self: Self) -> bool:
@@ -1489,10 +1526,12 @@ class Integer(BaseDataStructure):
                 )
             )
         if isinstance(other, Float):
-            decimal.getcontext().prec = other.prec
-        return Integer(
-            decimal.Decimal(self.value) + decimal.Decimal(other.value)
-        ).set_pos(self.start_pos, other.end_pos), None
+            with decimal.localcontext() as context:
+                context.prec = max(DEFAULT_DECIMAL_PRECISION, other.prec)
+                value = decimal.Decimal(self.value) + decimal.Decimal(other.value)
+        else:
+            value = decimal.Decimal(self.value) + decimal.Decimal(other.value)
+        return Integer(value).set_pos(self.start_pos, other.end_pos), None
 
     def sub_by(
         self: Self, other: Any
@@ -1508,10 +1547,12 @@ class Integer(BaseDataStructure):
                 )
             )
         if isinstance(other, Float):
-            decimal.getcontext().prec = other.prec
-        return Integer(
-            decimal.Decimal(self.value) - decimal.Decimal(other.value)
-        ).set_pos(self.start_pos, other.end_pos), None
+            with decimal.localcontext() as context:
+                context.prec = max(DEFAULT_DECIMAL_PRECISION, other.prec)
+                value = decimal.Decimal(self.value) - decimal.Decimal(other.value)
+        else:
+            value = decimal.Decimal(self.value) - decimal.Decimal(other.value)
+        return Integer(value).set_pos(self.start_pos, other.end_pos), None
 
     def mul_by(
         self: Self, other: Any
@@ -1521,10 +1562,12 @@ class Integer(BaseDataStructure):
                 self.start_pos, other.end_pos
             ), None
         if isinstance(other, Float):
-            decimal.getcontext().prec = other.prec
-        return Integer(
-            decimal.Decimal(self.value) * decimal.Decimal(other.value)
-        ).set_pos(self.start_pos, other.end_pos), None
+            with decimal.localcontext() as context:
+                context.prec = max(DEFAULT_DECIMAL_PRECISION, other.prec)
+                value = decimal.Decimal(self.value) * decimal.Decimal(other.value)
+        else:
+            value = decimal.Decimal(self.value) * decimal.Decimal(other.value)
+        return Integer(value).set_pos(self.start_pos, other.end_pos), None
 
     def div_by(
         self: Self, other: Any
@@ -1548,10 +1591,12 @@ class Integer(BaseDataStructure):
                 )
             )
         if isinstance(other, Float):
-            decimal.getcontext().prec = other.prec
-        return Integer(
-            decimal.Decimal(self.value) / decimal.Decimal(other.value)
-        ).set_pos(self.start_pos, other.end_pos), None
+            with decimal.localcontext() as context:
+                context.prec = max(DEFAULT_DECIMAL_PRECISION, other.prec)
+                value = decimal.Decimal(self.value) / decimal.Decimal(other.value)
+        else:
+            value = decimal.Decimal(self.value) / decimal.Decimal(other.value)
+        return Integer(value).set_pos(self.start_pos, other.end_pos), None
 
     def pow_by(
         self: Self, other: Any
@@ -1567,10 +1612,12 @@ class Integer(BaseDataStructure):
                 )
             )
         if isinstance(other, Float):
-            decimal.getcontext().prec = other.prec
-        return Integer(
-            decimal.Decimal(self.value) ** decimal.Decimal(other.value)
-        ).set_pos(self.start_pos, other.end_pos), None
+            with decimal.localcontext() as context:
+                context.prec = max(DEFAULT_DECIMAL_PRECISION, other.prec)
+                value = decimal.Decimal(self.value) ** decimal.Decimal(other.value)
+        else:
+            value = decimal.Decimal(self.value) ** decimal.Decimal(other.value)
+        return Integer(value).set_pos(self.start_pos, other.end_pos), None
 
     def mod_by(
         self: Self, other: Any
@@ -1594,10 +1641,12 @@ class Integer(BaseDataStructure):
                 )
             )
         if isinstance(other, Float):
-            decimal.getcontext().prec = other.prec
-        return Integer(
-            decimal.Decimal(self.value) % decimal.Decimal(other.value)
-        ).set_pos(self.start_pos, other.end_pos), None
+            with decimal.localcontext() as context:
+                context.prec = max(DEFAULT_DECIMAL_PRECISION, other.prec)
+                value = decimal.Decimal(self.value) % decimal.Decimal(other.value)
+        else:
+            value = decimal.Decimal(self.value) % decimal.Decimal(other.value)
+        return Integer(value).set_pos(self.start_pos, other.end_pos), None
 
     def eq_to(self: Self, other: Any) -> Any:
 
@@ -1710,11 +1759,9 @@ class Float(BaseDataStructure):
         self.end_pos = pos_end
         return self
 
-    def _calculate_prec(self: Self, other: Any) -> None:
-        if isinstance(other, Float):
-            decimal.getcontext().prec = max(self.prec, other.prec)
-        else:
-            decimal.getcontext().prec = self.prec
+    def _calculate_prec(self: Self, other: Any) -> int:
+        other_precision = other.prec if isinstance(other, Float) else 0
+        return max(DEFAULT_DECIMAL_PRECISION, self.prec, other_precision)
 
     def add_to(
         self: Self, other: Any
@@ -1729,10 +1776,10 @@ class Float(BaseDataStructure):
                     ),
                 )
             )
-        self._calculate_prec(other)
-        return Integer(
-            decimal.Decimal(self.value) + decimal.Decimal(other.value)
-        ).set_pos(self.start_pos, other.end_pos), None
+        with decimal.localcontext() as context:
+            context.prec = self._calculate_prec(other)
+            value = decimal.Decimal(self.value) + decimal.Decimal(other.value)
+        return Integer(value).set_pos(self.start_pos, other.end_pos), None
 
     def sub_by(
         self: Self, other: Any
@@ -1747,10 +1794,10 @@ class Float(BaseDataStructure):
                     ),
                 )
             )
-        self._calculate_prec(other)
-        return Integer(
-            decimal.Decimal(self.value) - decimal.Decimal(other.value)
-        ).set_pos(self.start_pos, other.end_pos), None
+        with decimal.localcontext() as context:
+            context.prec = self._calculate_prec(other)
+            value = decimal.Decimal(self.value) - decimal.Decimal(other.value)
+        return Integer(value).set_pos(self.start_pos, other.end_pos), None
 
     def mul_by(
         self: Self, other: Any
@@ -1765,10 +1812,10 @@ class Float(BaseDataStructure):
                     ),
                 )
             )
-        self._calculate_prec(other)
-        return Integer(
-            decimal.Decimal(self.value) * decimal.Decimal(other.value)
-        ).set_pos(self.start_pos, other.end_pos), None
+        with decimal.localcontext() as context:
+            context.prec = self._calculate_prec(other)
+            value = decimal.Decimal(self.value) * decimal.Decimal(other.value)
+        return Integer(value).set_pos(self.start_pos, other.end_pos), None
 
     def div_by(
         self: Self, other: Any
@@ -1791,10 +1838,10 @@ class Float(BaseDataStructure):
                     "Divide by zero (disagreed dividend is 0)",
                 )
             )
-        self._calculate_prec(other)
-        return Integer(
-            decimal.Decimal(self.value) / decimal.Decimal(other.value)
-        ).set_pos(self.start_pos, other.end_pos), None
+        with decimal.localcontext() as context:
+            context.prec = self._calculate_prec(other)
+            value = decimal.Decimal(self.value) / decimal.Decimal(other.value)
+        return Integer(value).set_pos(self.start_pos, other.end_pos), None
 
     def pow_by(
         self: Self, other: Any
@@ -1809,10 +1856,10 @@ class Float(BaseDataStructure):
                     ),
                 )
             )
-        self._calculate_prec(other)
-        return Integer(
-            decimal.Decimal(self.value) ** decimal.Decimal(other.value)
-        ).set_pos(self.start_pos, other.end_pos), None
+        with decimal.localcontext() as context:
+            context.prec = self._calculate_prec(other)
+            value = decimal.Decimal(self.value) ** decimal.Decimal(other.value)
+        return Integer(value).set_pos(self.start_pos, other.end_pos), None
 
     def mod_by(
         self: Self, other: Any
@@ -1835,10 +1882,10 @@ class Float(BaseDataStructure):
                     "Module by zero (disagreed module is 0)",
                 )
             )
-        self._calculate_prec(other)
-        return Integer(
-            decimal.Decimal(self.value) % decimal.Decimal(other.value)
-        ).set_pos(self.start_pos, other.end_pos), None
+        with decimal.localcontext() as context:
+            context.prec = self._calculate_prec(other)
+            value = decimal.Decimal(self.value) % decimal.Decimal(other.value)
+        return Integer(value).set_pos(self.start_pos, other.end_pos), None
 
     def eq_to(self: Self, other: Any) -> Any:
         if isinstance(other, Float) or isinstance(other, Integer):
@@ -2307,9 +2354,24 @@ class Interpreter:
     def visit_ImportNode(
         self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
     ) -> Any:
-        path, tried = self.locate_module(
-            node.package_token.value, node.pos_start.quote_file
-        )
+        package = node.package_token.value
+        quote_file = node.pos_start.quote_file
+        request_key = (package, quote_file)
+        cached = symbol.import_cache.get(request_key)
+        if cached is not None:
+            cached_path, cached_mtime, cached_size, module_symbol = cached
+            try:
+                stat = os.stat(cached_path)
+            except OSError:
+                symbol.import_cache.pop(request_key, None)
+            else:
+                if stat.st_mtime_ns == cached_mtime and stat.st_size == cached_size:
+                    module_name = os.path.splitext(os.path.basename(cached_path))[0]
+                    self.bind_imported_names(node, symbol, module_symbol, module_name)
+                    return BaseNullCallBackButValue(None)
+                symbol.import_cache.pop(request_key, None)
+
+        path, tried = self.locate_module(package, quote_file)
         if path is None:
             raise exception.FileNotFoundErrorForFC(
                 node.package_token.pos_start,
@@ -2325,6 +2387,13 @@ class Interpreter:
 
             try:
                 module_symbol = bridge.load_library(path, symbol)
+                stat = os.stat(path)
+                symbol.import_cache[request_key] = (
+                    path,
+                    stat.st_mtime_ns,
+                    stat.st_size,
+                    module_symbol,
+                )
             except Exception as error:
                 raise exception.RuntimeErrorForFC(
                     node.pos_start,
@@ -2376,6 +2445,7 @@ class Interpreter:
                         )
             finally:
                 IMPORT_STACK.pop()
+            symbol.import_cache[request_key] = (path, key[1], key[2], module_symbol)
 
         self.bind_imported_names(node, symbol, module_symbol, module_name)
         return BaseNullCallBackButValue(None)
@@ -3743,7 +3813,7 @@ def run(
     politeness_enabled: Any = None,
 ) -> RuntimeResult | exception.BaseExceptionForFC:
 
-    decimal.getcontext().prec = 28
+    decimal.getcontext().prec = DEFAULT_DECIMAL_PRECISION
 
     if politeness_enabled is None:
         politeness_enabled = POLITENESS_ENABLED

@@ -19,6 +19,9 @@ ANSI_PATTERN = re.compile(r"\x1b\[[0-9;]*m")
 BASELINE = dict(interpreter.SymbolTable_.symbol_table)
 
 WINDOW_HEIGHT = 700
+MAX_DRAIN_ITEMS = 256
+MAX_DRAIN_CHARS = 32_768
+MAX_DRAIN_SECONDS = 0.008
 
 
 class IdleCall(interpreter.BaseFunction):
@@ -96,6 +99,8 @@ class RunUI(tk.Toplevel):
         self.father = father
         self.is_selection = is_selection
         self.output_queue = queue.Queue()
+        self.pending_output = ""
+        self.pending_output_offset = 0
         self.input_event = threading.Event()
         self.input_payload = None
         self.running = True
@@ -167,22 +172,63 @@ class RunUI(tk.Toplevel):
         self.output_queue.put(("done", (error, out)))
 
     def _drain(self: Self) -> None:
-        while True:
+        output_parts: list[str] = []
+        output_size = 0
+        processed_items = 0
+        started_at = time.perf_counter()
+
+        while (
+            processed_items < MAX_DRAIN_ITEMS
+            and output_size < MAX_DRAIN_CHARS
+            and time.perf_counter() - started_at < MAX_DRAIN_SECONDS
+        ):
+            if self.pending_output:
+                available = MAX_DRAIN_CHARS - output_size
+                end = self.pending_output_offset + available
+                chunk = self.pending_output[self.pending_output_offset : end]
+                self.pending_output_offset = end
+                output_parts.append(chunk)
+                output_size += len(chunk)
+                if self.pending_output_offset < len(self.pending_output):
+                    break
+                self.pending_output = ""
+                self.pending_output_offset = 0
+                continue
+
             try:
                 kind, payload = self.output_queue.get_nowait()
             except queue.Empty:
                 break
 
+            processed_items += 1
             if kind == "output":
-                self._write(payload, "output")
+                text = str(payload)
+                available = MAX_DRAIN_CHARS - output_size
+                chunk = text[:available]
+                output_parts.append(chunk)
+                output_size += len(chunk)
+                if len(chunk) < len(text):
+                    self.pending_output = text
+                    self.pending_output_offset = len(chunk)
+                    break
             elif kind == "input":
+                if output_parts:
+                    self._write("".join(output_parts), "output")
+                    output_parts.clear()
+                    output_size = 0
                 self._begin_input()
             elif kind == "done":
+                if output_parts:
+                    self._write("".join(output_parts), "output")
                 self._finish(payload)
                 return
 
+        if output_parts:
+            self._write("".join(output_parts), "output")
+
         if self.running:
-            self.after(30, self._drain)
+            delay = 1 if self.pending_output or not self.output_queue.empty() else 30
+            self.after(delay, self._drain)
 
     def _finish(self: Self, payload: Any) -> None:
         error, out = payload

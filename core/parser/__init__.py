@@ -21,6 +21,7 @@ class ParserResult:
 
     def register(self: Self, res: Any) -> Any:
         if isinstance(res, ParserResult):
+            self.advance_count += res.advance_count
             if res.error:
                 self.error = res.error
             return res.node
@@ -162,6 +163,14 @@ class Parser:
         body = res.register(self.statement())
         if res.error:
             return res
+        if self.current_token.type != token.tokens.RIGHT_FLAG:
+            return res.failure(
+                exception.SyntaxErrorForFC(
+                    self.current_token.pos_start,
+                    self.current_token.pos_end,
+                    "Codes are not closed, did you forget '}'?",
+                )
+            )
         res.register(self.advance())
 
         return res.success(nodes.WhileNode(condition, body))
@@ -266,6 +275,14 @@ class Parser:
         body_nodes = res.register(self.statement())
         if res.error:
             return res
+        if self.current_token.type != token.tokens.RIGHT_FLAG:
+            return res.failure(
+                exception.SyntaxErrorForFC(
+                    self.current_token.pos_start,
+                    self.current_token.pos_end,
+                    "Codes are not closed, did you forget '}'?",
+                )
+            )
 
         res.register(self.advance())
 
