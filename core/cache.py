@@ -1,9 +1,10 @@
 import json
 import os
 from collections import OrderedDict
+from typing import Any
 
 CACHE_VERSION = 1
-# 相对路径按启动目录固定，避免运行中切目录后缓存跑到别处
+
 CACHE_PATH = os.path.abspath(
     os.environ.get("EPSCRIPT_CACHE_PATH") or ".epscript_cache.json"
 )
@@ -14,14 +15,14 @@ _LOADED = False
 _ENTRIES = OrderedDict()
 
 
-def set_enabled(enabled: bool):
+def set_enabled(enabled: bool) -> None:
     global ENABLED
     ENABLED = bool(enabled)
     if ENABLED:
         _load()
 
 
-def set_max_size(size: int):
+def set_max_size(size: int) -> None:
     global MAX_SIZE
     MAX_SIZE = int(size)
     if not ENABLED:
@@ -34,24 +35,29 @@ def set_max_size(size: int):
 
 
 def loop_key(delta: int, start: int, end: int, step: int, current: int) -> str:
-    # 键只保留计算本身，不同变量名/文件名的同样循环可以复用
+
     return f"acc1:{delta}:{start}:{end}:{step}:{current}"
 
 
-def state_key(digest: str, start: int, end: int, step: int, reads: list) -> str:
+def state_key(digest: str, start: int, end: int, step: int, reads: list[Any]) -> str:
     return f"loop3:{digest}:{start}:{end}:{step}:" + json.dumps(
-        reads, ensure_ascii=False, separators=(",", ":"))
+        reads, ensure_ascii=False, separators=(",", ":")
+    )
 
 
-def while_key(digest: str, reads: list) -> str:
-    return f"while3:{digest}:" + json.dumps(reads, ensure_ascii=False, separators=(",", ":"))
+def while_key(digest: str, reads: list[Any]) -> str:
+    return f"while3:{digest}:" + json.dumps(
+        reads, ensure_ascii=False, separators=(",", ":")
+    )
 
 
-def function_key(digest: str, args: list) -> str:
-    return f"fn3:{digest}:" + json.dumps(args, ensure_ascii=False, separators=(",", ":"))
+def function_key(digest: str, args: list[Any]) -> str:
+    return f"fn3:{digest}:" + json.dumps(
+        args, ensure_ascii=False, separators=(",", ":")
+    )
 
 
-def get(key: str):
+def get(key: str) -> Any:
     if not ENABLED:
         return None
     _load()
@@ -61,7 +67,7 @@ def get(key: str):
     return _ENTRIES[key]
 
 
-def put(key: str, value):
+def put(key: str, value: Any) -> None:
     if not ENABLED:
         return
     _load()
@@ -77,7 +83,7 @@ def put(key: str, value):
     _save()
 
 
-def _load():
+def _load() -> None:
     global _LOADED
     if _LOADED:
         return
@@ -104,7 +110,7 @@ def _load():
             _ENTRIES.popitem(last=False)
 
 
-def _save():
+def _save() -> None:
     payload = {"version": CACHE_VERSION, "loops": dict(_ENTRIES)}
     temporary = CACHE_PATH + ".tmp"
     try:

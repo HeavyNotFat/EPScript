@@ -1,17 +1,28 @@
 import typing
+from typing import Any, Self
 
-from . import tokens
 from .. import exception
+from . import tokens
 
 SYMBOL_MATCH_DIGITS = "0123456789"
 SYMBOL_MATCH_STRING = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
-SYMBOL_MARKS = "~`!@#$%^&*()+-={}|[]:\\\";'<>?,./！￥……（）——【】「」“”‘’：；《》，。、？·"
+SYMBOL_MARKS = (
+    "~`!@#$%^&*()+-={}|[]:\\\";'<>?,./！￥……（）——【】「」“”‘’：；《》，。、？·"
+)
 
 
 class Position:
     __slots__ = ("index", "column", "line", "code", "quote_file", "quote_module")
 
-    def __init__(self, index, column, line, code, quote_file, quote_module):
+    def __init__(
+        self: Self,
+        index: Any,
+        column: Any,
+        line: Any,
+        code: Any,
+        quote_file: Any,
+        quote_module: Any,
+    ) -> None:
         self.index = index
         self.column = column
         self.line = line
@@ -19,21 +30,34 @@ class Position:
         self.quote_file = quote_file
         self.quote_module = quote_module
 
-    def advance(self):
+    def advance(self: Self) -> Self:
         self.index += 1
         self.column += 1
 
         return self
 
-    def copy(self):
-        return Position(self.index, self.column, self.line, self.code, self.quote_file, self.quote_module)
+    def copy(self: Self) -> Any:
+        return Position(
+            self.index,
+            self.column,
+            self.line,
+            self.code,
+            self.quote_file,
+            self.quote_module,
+        )
 
 
 class Token:
     __slots__ = ("type", "value", "addition", "pos_start", "pos_end")
 
-    def __init__(self, type_, value: typing.Any | None=None, addition: typing.Any | None=None,
-                 pos_start: Position | None = None, pos_end: Position | None = None):
+    def __init__(
+        self: Self,
+        type_: Any,
+        value: typing.Any | None = None,
+        addition: typing.Any | None = None,
+        pos_start: Position | None = None,
+        pos_end: Position | None = None,
+    ) -> None:
         self.type = type_
         self.value = value
         self.addition = addition
@@ -46,19 +70,24 @@ class Token:
         if pos_end:
             self.pos_end = pos_end
 
-    def matches(self, type_, value):
+    def matches(self: Self, type_: Any, value: Any) -> Any:
         return self.type == type_ and self.value == value
 
-    def __repr__(self):
+    def __repr__(self: Self) -> str:
         if self.value is None:
-            return f'{self.type}'
+            return f"{self.type}"
         else:
-            return f'{self.type}:{self.value}'
+            return f"{self.type}:{self.value}"
 
 
 class Lexer:
-    def __init__(self, text, support_chinese_keyword: bool = False,
-                 quote_file: str = "<Stdio Console>", quote_module: str = "<Built-In>"):
+    def __init__(
+        self: Self,
+        text: Any,
+        support_chinese_keyword: bool = False,
+        quote_file: str = "<Stdio Console>",
+        quote_module: str = "<Built-In>",
+    ) -> None:
         self.chinese_keyword = support_chinese_keyword
         self.text = text
 
@@ -67,16 +96,19 @@ class Lexer:
 
         self.advance()
 
-    def advance(self) -> None:
+    def advance(self: Self) -> None:
         self.pos.advance()
-        self.current_char = self.text[self.pos.index] if self.pos.index < len(self.text) else None
+        self.current_char = (
+            self.text[self.pos.index] if self.pos.index < len(self.text) else None
+        )
 
-    def make_token(self) -> tuple[exception.BaseExceptionForFC | None, list[Token]]:
+    def make_token(
+        self: Self,
+    ) -> tuple[exception.BaseExceptionForFC | None, list[Token]]:
         token: list[Token] = []
 
         while self.current_char is not None:
-            # 令牌处理
-            if self.current_char == '\n':
+            if self.current_char == "\n":
                 self.pos.line += 1
                 self.pos.column = 0
                 token.append(Token(tokens.NEWLINE, pos_start=self.pos.copy()))
@@ -88,27 +120,47 @@ class Lexer:
                     return exception_returned, []
                 token.append(token_returned)
                 continue
-            elif self.current_char in ("\"", "'") or (self.chinese_keyword and self.current_char in ("“", "‘")):
-                exception_returned, token_returned = self._make_string(self.current_char)
+            elif self.current_char in ('"', "'") or (
+                self.chinese_keyword and self.current_char in ("“", "‘")
+            ):
+                exception_returned, token_returned = self._make_string(
+                    self.current_char
+                )
                 if exception_returned is not None:
                     return exception_returned, []
                 token.append(token_returned)
                 continue
-            elif self.current_char == "." or (self.chinese_keyword and self.current_char == "。"):
+            elif self.current_char == "." or (
+                self.chinese_keyword and self.current_char == "。"
+            ):
                 token.append(Token(tokens.DOT, pos_start=self.pos.copy()))
-            elif self.current_char == "(" or (self.chinese_keyword and self.current_char == "（"):
+            elif self.current_char == "(" or (
+                self.chinese_keyword and self.current_char == "（"
+            ):
                 token.append(Token(tokens.LEFT_PARENT, pos_start=self.pos.copy()))
-            elif self.current_char == ")" or (self.chinese_keyword and self.current_char == "）"):
+            elif self.current_char == ")" or (
+                self.chinese_keyword and self.current_char == "）"
+            ):
                 token.append(Token(tokens.RIGHT_PARENT, pos_start=self.pos.copy()))
-            elif self.current_char == "[" or (self.chinese_keyword and self.current_char == "【"):
+            elif self.current_char == "[" or (
+                self.chinese_keyword and self.current_char == "【"
+            ):
                 token.append(Token(tokens.LEFT_BRACKET, pos_start=self.pos.copy()))
-            elif self.current_char == "]" or (self.chinese_keyword and self.current_char == "】"):
+            elif self.current_char == "]" or (
+                self.chinese_keyword and self.current_char == "】"
+            ):
                 token.append(Token(tokens.RIGHT_BRACKET, pos_start=self.pos.copy()))
-            elif self.current_char == "{" or (self.chinese_keyword and self.current_char == "「"):
+            elif self.current_char == "{" or (
+                self.chinese_keyword and self.current_char == "「"
+            ):
                 token.append(Token(tokens.LEFT_FLAG, pos_start=self.pos.copy()))
-            elif self.current_char == "}" or (self.chinese_keyword and self.current_char == "」"):
+            elif self.current_char == "}" or (
+                self.chinese_keyword and self.current_char == "」"
+            ):
                 token.append(Token(tokens.RIGHT_FLAG, pos_start=self.pos.copy()))
-            elif self.current_char == "," or (self.chinese_keyword and self.current_char == "，"):
+            elif self.current_char == "," or (
+                self.chinese_keyword and self.current_char == "，"
+            ):
                 token.append(Token(tokens.COMMA, pos_start=self.pos.copy()))
             elif self.current_char == "+":
                 token.append(Token(tokens.PLUS, pos_start=self.pos.copy()))
@@ -134,7 +186,9 @@ class Lexer:
                 else:
                     token.append(Token(tokens.COPY, pos_start=self.pos.copy()))
                 continue
-            elif self.current_char == ">" or (self.chinese_keyword and self.current_char == "》"):
+            elif self.current_char == ">" or (
+                self.chinese_keyword and self.current_char == "》"
+            ):
                 self.advance()
                 if self.current_char == "=":
                     token.append(Token(tokens.GREATER_EQUAL, pos_start=self.pos.copy()))
@@ -142,7 +196,9 @@ class Lexer:
                 else:
                     token.append(Token(tokens.GREATER, pos_start=self.pos.copy()))
                 continue
-            elif self.current_char == "<" or (self.chinese_keyword and self.current_char == "《"):
+            elif self.current_char == "<" or (
+                self.chinese_keyword and self.current_char == "《"
+            ):
                 self.advance()
                 if self.current_char == "=":
                     token.append(Token(tokens.LESSER_EQUAL, pos_start=self.pos.copy()))
@@ -150,7 +206,9 @@ class Lexer:
                 else:
                     token.append(Token(tokens.LESSER, pos_start=self.pos.copy()))
                 continue
-            elif self.current_char == "!" or (self.chinese_keyword and self.current_char == "！"):
+            elif self.current_char == "!" or (
+                self.chinese_keyword and self.current_char == "！"
+            ):
                 self.advance()
                 if self.current_char == "=":
                     token.append(Token(tokens.NOT_EQUAL, pos_start=self.pos.copy()))
@@ -166,11 +224,17 @@ class Lexer:
                 token.append(Token(tokens.AT, pos_start=self.pos.copy()))
             elif self.current_char == "$":
                 token.append(Token(tokens.DOLLAR, pos_start=self.pos.copy()))
-            elif self.current_char == "?" or (self.chinese_keyword and self.current_char == "？"):
+            elif self.current_char == "?" or (
+                self.chinese_keyword and self.current_char == "？"
+            ):
                 token.append(Token(tokens.MAYBE, pos_start=self.pos.copy()))
-            elif self.current_char == ":" or (self.chinese_keyword and self.current_char == "："):
+            elif self.current_char == ":" or (
+                self.chinese_keyword and self.current_char == "："
+            ):
                 token.append(Token(tokens.ONION, pos_start=self.pos.copy()))
-            elif self.current_char == ";" or (self.chinese_keyword and self.current_char == "；"):
+            elif self.current_char == ";" or (
+                self.chinese_keyword and self.current_char == "；"
+            ):
                 token.append(Token(tokens.NEWLINE, pos_start=self.pos.copy()))
             elif self.current_char == "#":
                 self.skip_comments()
@@ -179,46 +243,77 @@ class Lexer:
                 origin = self.current_char
                 token.append(self._make_literal())
                 if origin == self.current_char:
-                    end_pos = Position(self.pos.index, self.pos.column + 1, self.pos.line, self.pos.code,
-                                       self.pos.quote_file, self.pos.quote_module)
-                    return exception.RegistrationErrorForFC(self.pos.copy(), end_pos,
-                                                            f"Non-registered symbol '{origin}'"), []
+                    end_pos = Position(
+                        self.pos.index,
+                        self.pos.column + 1,
+                        self.pos.line,
+                        self.pos.code,
+                        self.pos.quote_file,
+                        self.pos.quote_module,
+                    )
+                    return exception.RegistrationErrorForFC(
+                        self.pos.copy(), end_pos, f"Non-registered symbol '{origin}'"
+                    ), []
                 continue
             self.advance()
 
         token.append(Token(tokens.EOF, pos_start=self.pos.copy()))
         return None, token
 
-    def skip_comments(self) -> None:
+    def skip_comments(self: Self) -> None:
         self.advance()
-        while self.current_char is not None and self.current_char != "#" and self.current_char != "\n":
+        while (
+            self.current_char is not None
+            and self.current_char != "#"
+            and self.current_char != "\n"
+        ):
+            self.advance()
+        if self.current_char == "#":
             self.advance()
 
-    def _make_literal(self) -> Token:
+    def _make_literal(self: Self) -> Token:
         literal_char = ""
         pos_start = self.pos.copy()
 
-        while self.current_char is not None and self.current_char not in SYMBOL_MARKS + " \t\n\r\a":
+        while (
+            self.current_char is not None
+            and self.current_char not in SYMBOL_MARKS + " \t\n\r\a"
+        ):
             literal_char += self.current_char
             self.advance()
 
         if self.chinese_keyword:
-            keyword = literal_char in tokens.KWLIST_ZH or literal_char in tokens.KWLIST_EN
+            keyword = (
+                literal_char in tokens.KWLIST_ZH or literal_char in tokens.KWLIST_EN
+            )
         else:
             keyword = literal_char in tokens.KWLIST_EN
 
         if not keyword:
-            return Token(tokens.VARIABLE, literal_char, pos_start=pos_start, pos_end=self.pos.copy())
+            return Token(
+                tokens.VARIABLE,
+                literal_char,
+                pos_start=pos_start,
+                pos_end=self.pos.copy(),
+            )
 
-        return Token(tokens.KEYWORD_OPERATORS.get(literal_char, tokens.KEYWORD), literal_char,
-                     pos_start=pos_start, pos_end=self.pos.copy())
+        return Token(
+            tokens.KEYWORD_OPERATORS.get(literal_char, tokens.KEYWORD),
+            literal_char,
+            pos_start=pos_start,
+            pos_end=self.pos.copy(),
+        )
 
-    def _make_string(self, end_symbol: str) -> tuple[exception.BaseExceptionForFC | None, Token | None]:
+    def _make_string(
+        self: Self, end_symbol: str
+    ) -> tuple[exception.BaseExceptionForFC | None, Token | None]:
         start_pos = self.pos.copy()
         string_char = ""
         if self.chinese_keyword:
-            if end_symbol == "“": end_symbol = "”"
-            elif end_symbol == "‘": end_symbol = "’"
+            if end_symbol == "“":
+                end_symbol = "”"
+            elif end_symbol == "‘":
+                end_symbol = "’"
 
         self.advance()
         while self.current_char is not None and self.current_char != end_symbol:
@@ -231,37 +326,48 @@ class Lexer:
                     string_char += "\t"
                 elif self.current_char == "\\":
                     string_char += "\\"
-                elif self.current_char == "\"":
-                    string_char += "\""
+                elif self.current_char == '"':
+                    string_char += '"'
                 elif self.current_char == "'":
-                    string_char += "\'"
+                    string_char += "'"
                 else:
                     return exception.SyntaxErrorForFC(
-                        escape_start_pos, self.pos.copy(),
+                        escape_start_pos,
+                        self.pos.copy(),
                         f"Unknown escape character '{self.current_char}',"
-                        f" supported for 'n', 't', '\\', '\"', '\''"), None
+                        f" supported for 'n', 't', '\\', '\"', '''",
+                    ), None
                 self.advance()
                 continue
             string_char += self.current_char
             self.advance()
 
-        # 空串时循环一次都不走，收尾引号要在这里吃掉
         if self.current_char != end_symbol:
+            expected_quote = "'\"'" if end_symbol == '"' else '"\'"'
             return exception.SyntaxErrorForFC(
-                start_pos, self.pos,
-                f"String is not closed, did you forget {'\'"\'' if end_symbol == '"' else "\"'\""}?"), None
+                start_pos,
+                self.pos,
+                f"String is not closed, did you forget {expected_quote}?",
+            ), None
 
         self.advance()
-        return None, Token(tokens.STRING, string_char, pos_start=start_pos, pos_end=self.pos)
+        return None, Token(
+            tokens.STRING, string_char, pos_start=start_pos, pos_end=self.pos
+        )
 
-    def _make_numbers(self) -> tuple[exception.BaseExceptionForFC | None, Token | None]:
+    def _make_numbers(
+        self: Self,
+    ) -> tuple[exception.BaseExceptionForFC | None, Token | None]:
         start_pos = self.pos.copy()
         digits_char = ""
         dot_count = 0
         prec_count = 0
 
-        while self.current_char is not None and self.current_char in SYMBOL_MATCH_DIGITS + "." + \
-                ("。" if self.chinese_keyword else ""):
+        while (
+            self.current_char is not None
+            and self.current_char
+            in SYMBOL_MATCH_DIGITS + "." + ("。" if self.chinese_keyword else "")
+        ):
             if self.current_char == ".":
                 if dot_count == 1:
                     start_pos = self.pos.copy()
@@ -271,8 +377,18 @@ class Lexer:
             digits_char += self.current_char
             self.advance()
         if dot_count == 1:
-            return None, Token(tokens.FLOAT, digits_char, prec_count, pos_start=start_pos, pos_end=self.pos)
+            return None, Token(
+                tokens.FLOAT,
+                digits_char,
+                prec_count,
+                pos_start=start_pos,
+                pos_end=self.pos,
+            )
         elif dot_count == 0:
-            return None, Token(tokens.INT, digits_char, pos_start=start_pos, pos_end=self.pos)
+            return None, Token(
+                tokens.INT, digits_char, pos_start=start_pos, pos_end=self.pos
+            )
         else:
-            return exception.SyntaxErrorForFC(start_pos, self.pos, "Invalid number for multi-digit float"), None
+            return exception.SyntaxErrorForFC(
+                start_pos, self.pos, "Invalid number for multi-digit float"
+            ), None

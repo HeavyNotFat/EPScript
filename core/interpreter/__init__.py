@@ -1,22 +1,20 @@
-import os
-import pathlib
+from __future__ import annotations
+
 import decimal
 import hashlib
 import json
+import os
+import pathlib
 import random
 import traceback
 from abc import abstractmethod
+from typing import Any, Self
 
-from .. import token
-from .. import parser
-from .. import exception
-from .. import libs
-from .. import cache
+from .. import cache, exception, libs, parser, token
 
-# 礼貌优化开关：默认关闭，设为 True 才让敬语档位影响循环优化
 POLITENESS_ENABLED = False
 
-# 正在加载的模块，用来拦住循环导入；解释器每个函数调用都会新建，只能放在模块层
+
 IMPORT_STACK = []
 
 
@@ -25,7 +23,7 @@ class ControlFlowSignal(Exception):
 
 
 class ReturnSignal(ControlFlowSignal):
-    def __init__(self, value):
+    def __init__(self: Self, value: Any) -> None:
         self.value = value
 
 
@@ -37,14 +35,13 @@ class ContinueSignal(ControlFlowSignal):
     pass
 
 
-# (绝对路径, mtime, 大小, 是否中文) -> (语法错误或 None, AST 或 None)
 PARSE_CACHE = {}
 
-# memory() 分配到的下一个地址，只用来显示指针
+
 MEMORY_TOP = 0
 
 
-def compile_file(path, support_chinese, module_name):
+def compile_file(path: Any, support_chinese: Any, module_name: Any) -> Any:
     stat = os.stat(path)
     key = (os.path.abspath(path), stat.st_mtime_ns, stat.st_size, support_chinese)
     cached = PARSE_CACHE.get(key)
@@ -68,79 +65,81 @@ def compile_file(path, support_chinese, module_name):
 
 
 class RuntimeResult:
-    __slots__ = ("value", "error", "func_return_value", "loop_should_continue", "loop_should_break")
+    __slots__ = (
+        "value",
+        "error",
+        "func_return_value",
+        "loop_should_continue",
+        "loop_should_break",
+    )
 
-    def __init__(self):
+    def __init__(self: Self) -> None:
         self.value = None
         self.error = None
         self.func_return_value = None
         self.loop_should_continue = False
         self.loop_should_break = False
 
-    def reset(self):
+    def reset(self: Self) -> None:
         self.value = None
         self.error = None
         self.func_return_value = None
         self.loop_should_continue = False
         self.loop_should_break = False
 
-    def register(self, res):
+    def register(self: Self, res: Any) -> Any:
         self.error = res.error
         self.func_return_value = res.func_return_value
         self.loop_should_continue = res.loop_should_continue
         self.loop_should_break = res.loop_should_break
         return res.value
 
-    def success(self, value):
+    def success(self: Self, value: Any) -> Self:
         self.reset()
         self.value = value
         return self
 
-    def success_return(self, value):
+    def success_return(self: Self, value: Any) -> Self:
         self.reset()
         self.func_return_value = value
         return self
 
-    def success_continue(self):
+    def success_continue(self: Self) -> Self:
         self.reset()
         self.loop_should_continue = True
         return self
 
-    def success_break(self):
+    def success_break(self: Self) -> Self:
         self.reset()
         self.loop_should_break = True
         return self
 
-    def failure(self, error):
+    def failure(self: Self, error: Any) -> Self:
         self.reset()
         self.error = error
         return self
 
-    def should_return(self):
+    def should_return(self: Self) -> Any:
         return (
-                self.error or
-                self.func_return_value or
-                self.loop_should_continue or
-                self.loop_should_break
+            self.error
+            or self.func_return_value
+            or self.loop_should_continue
+            or self.loop_should_break
         )
 
 
 class SymbolTable:
     __slots__ = ("symbol_table", "parent", "is_module")
 
-    def __init__(self, parent=None, is_module: bool = False):
-        """
-        Structure:
-            {'name': attribute, 'class': [attribute, {<objects>}]}
-        """
+    def __init__(self: Self, parent: Any = None, is_module: bool = False) -> None:
         self.symbol_table = {}
         self.parent = parent
         self.is_module = is_module
 
-    def set(self, name, value):
+    def set(self: Self, name: Any, value: Any) -> None:
         self.symbol_table[name] = value
 
-    def get(self, name):
+    def get(self: Self, name: Any) -> Any:
         table = self
         while table is not None:
             value = table.symbol_table.get(name)
@@ -150,79 +149,155 @@ class SymbolTable:
         return None
 
 
+def _unsupported_operator_message(
+    operator: str, left_type: str, right_type: str
+) -> str:
+    return f"Unsupported operator '{operator}' for '{left_type}' and '{right_type}'"
+
+
 class BaseDataStructure:
     __slots__ = ("child", "start_pos", "end_pos")
 
-    def __init__(self, child):
+    def __init__(self: Self, child: Any) -> None:
         self.child = child
         self.start_pos = self.end_pos = None
 
-    def add_to(self, other):
-        return None, RuntimeResult().failure(exception.TypeErrorForFC(
-            self.child.start_pos, other.end_pos,
-            f"Unsupported operator '+' for '{type(self.child).__name__}' and '{type(other).__name__}'"))
+    def add_to(self: Self, other: Any) -> Any:
+        return None, RuntimeResult().failure(
+            exception.TypeErrorForFC(
+                self.child.start_pos,
+                other.end_pos,
+                _unsupported_operator_message(
+                    "+", type(self.child).__name__, type(other).__name__
+                ),
+            )
+        )
 
-    def sub_by(self, other):
-        return None, RuntimeResult().failure(exception.TypeErrorForFC(
-            self.child.start_pos, other.end_pos,
-            f"Unsupported operator '-' for '{type(self.child).__name__}' and '{type(other).__name__}'"))
+    def sub_by(self: Self, other: Any) -> Any:
+        return None, RuntimeResult().failure(
+            exception.TypeErrorForFC(
+                self.child.start_pos,
+                other.end_pos,
+                _unsupported_operator_message(
+                    "-", type(self.child).__name__, type(other).__name__
+                ),
+            )
+        )
 
-    def mul_by(self, other):
-        return None, RuntimeResult().failure(exception.TypeErrorForFC(
-            self.child.start_pos, other.end_pos,
-            f"Unsupported operator '*' for '{type(self.child).__name__}' and '{type(other).__name__}'"))
+    def mul_by(self: Self, other: Any) -> Any:
+        return None, RuntimeResult().failure(
+            exception.TypeErrorForFC(
+                self.child.start_pos,
+                other.end_pos,
+                _unsupported_operator_message(
+                    "*", type(self.child).__name__, type(other).__name__
+                ),
+            )
+        )
 
-    def div_by(self, other):
-        return None, RuntimeResult().failure(exception.TypeErrorForFC(
-            self.child.start_pos, other.end_pos,
-            f"Unsupported operator '/' for '{type(self.child).__name__}' and '{type(other).__name__}'"))
+    def div_by(self: Self, other: Any) -> Any:
+        return None, RuntimeResult().failure(
+            exception.TypeErrorForFC(
+                self.child.start_pos,
+                other.end_pos,
+                _unsupported_operator_message(
+                    "/", type(self.child).__name__, type(other).__name__
+                ),
+            )
+        )
 
-    def pow_by(self, other):
-        return None, RuntimeResult().failure(exception.TypeErrorForFC(
-            self.child.start_pos, other.end_pos,
-            f"Unsupported operator '**' for '{type(self.child).__name__}' and '{type(other).__name__}'"))
+    def pow_by(self: Self, other: Any) -> Any:
+        return None, RuntimeResult().failure(
+            exception.TypeErrorForFC(
+                self.child.start_pos,
+                other.end_pos,
+                _unsupported_operator_message(
+                    "**", type(self.child).__name__, type(other).__name__
+                ),
+            )
+        )
 
-    def mod_by(self, other):
-        return None, RuntimeResult().failure(exception.TypeErrorForFC(
-            self.child.start_pos, other.end_pos,
-            f"Unsupported operator '%' for '{type(self.child).__name__}' and '{type(other).__name__}'"))
+    def mod_by(self: Self, other: Any) -> Any:
+        return None, RuntimeResult().failure(
+            exception.TypeErrorForFC(
+                self.child.start_pos,
+                other.end_pos,
+                _unsupported_operator_message(
+                    "%", type(self.child).__name__, type(other).__name__
+                ),
+            )
+        )
 
-    def eq_to(self, other):
-        return Boolean(self.child.value == other.value).set_pos(self.child.start_pos, other.end_pos), None
+    def eq_to(self: Self, other: Any) -> Any:
+        return Boolean(self.child.value == other.value).set_pos(
+            self.child.start_pos, other.end_pos
+        ), None
 
-    def ne_to(self, other):
-        return Boolean(self.child.value != other.value).set_pos(self.child.start_pos, other.end_pos), None
+    def ne_to(self: Self, other: Any) -> Any:
+        return Boolean(self.child.value != other.value).set_pos(
+            self.child.start_pos, other.end_pos
+        ), None
 
-    def gt_to(self, other):
-        return None, RuntimeResult().failure(exception.TypeErrorForFC(
-            self.child.start_pos, other.end_pos,
-            f"Unsupported operator '>' for '{type(self.child).__name__}' and '{type(other).__name__}'"))
+    def gt_to(self: Self, other: Any) -> Any:
+        return None, RuntimeResult().failure(
+            exception.TypeErrorForFC(
+                self.child.start_pos,
+                other.end_pos,
+                _unsupported_operator_message(
+                    ">", type(self.child).__name__, type(other).__name__
+                ),
+            )
+        )
 
-    def lt_to(self, other):
-        return None, RuntimeResult().failure(exception.TypeErrorForFC(
-            self.child.start_pos, other.end_pos,
-            f"Unsupported operator '<' for '{type(self.child).__name__}' and '{type(other).__name__}'"))
+    def lt_to(self: Self, other: Any) -> Any:
+        return None, RuntimeResult().failure(
+            exception.TypeErrorForFC(
+                self.child.start_pos,
+                other.end_pos,
+                _unsupported_operator_message(
+                    "<", type(self.child).__name__, type(other).__name__
+                ),
+            )
+        )
 
-    def gte_to(self, other):
-        return None, RuntimeResult().failure(exception.TypeErrorForFC(
-            self.child.start_pos, other.end_pos,
-            f"Unsupported operator '>=' for '{type(self.child).__name__}' and '{type(other).__name__}'"))
+    def gte_to(self: Self, other: Any) -> Any:
+        return None, RuntimeResult().failure(
+            exception.TypeErrorForFC(
+                self.child.start_pos,
+                other.end_pos,
+                _unsupported_operator_message(
+                    ">=", type(self.child).__name__, type(other).__name__
+                ),
+            )
+        )
 
-    def lte_to(self, other):
-        return None, RuntimeResult().failure(exception.TypeErrorForFC(
-            self.child.start_pos, other.end_pos,
-            f"Unsupported operator '<=' for '{type(self.child).__name__}' and '{type(other).__name__}'"))
+    def lte_to(self: Self, other: Any) -> Any:
+        return None, RuntimeResult().failure(
+            exception.TypeErrorForFC(
+                self.child.start_pos,
+                other.end_pos,
+                _unsupported_operator_message(
+                    "<=", type(self.child).__name__, type(other).__name__
+                ),
+            )
+        )
 
-    def sub_block(self, from_, to, step):
-        return None, RuntimeResult().failure(exception.TypeErrorForFC(
-            self.child.start_pos, self.child.end_pos,
-            f"Unsupported operator sub-block for '{type(self.child).__name__}'"))
+    def sub_block(
+        self: Self, from_: Any, to: Any, step: Any
+    ) -> tuple[BaseDataStructure | None, RuntimeResult | None]:
+        return None, RuntimeResult().failure(
+            exception.TypeErrorForFC(
+                self.child.start_pos,
+                self.child.end_pos,
+                f"Unsupported operator sub-block for '{type(self.child).__name__}'",
+            )
+        )
 
     @abstractmethod
-    def is_true(self):
+    def is_true(self: Self) -> Any:
         return Boolean(None)
 
-    def set_pos(self, start_pos=None, end_pos=None):
+    def set_pos(self: Self, start_pos: Any = None, end_pos: Any = None) -> Self:
         self.start_pos = start_pos
         self.end_pos = end_pos
 
@@ -232,68 +307,94 @@ class BaseDataStructure:
 class BaseNullCallBackButValue(BaseDataStructure):
     __slots__ = ("value", "copy_value")
 
-    def __init__(self, copy_value):
+    def __init__(self: Self, copy_value: Any) -> None:
         super().__init__(self)
         self.value = None
         self.copy_value = copy_value
 
-    def is_true(self):
+    def is_true(self: Self) -> bool:
         return False
 
-    def __repr__(self):
+    def __repr__(self: Self) -> str:
         return "null"
 
 
 class BaseFunction(BaseDataStructure):
     __slots__ = ("name",)
 
-    def __init__(self, name):
+    def __init__(self: Self, name: Any) -> None:
         super().__init__(self)
         self.name = name or "<anonymous>"
 
     @staticmethod
-    def generate_new_context(parent_symbol):
+    def generate_new_context(parent_symbol: Any) -> Any:
         new_symbol = SymbolTable(parent_symbol)
         return new_symbol
 
-    def check_args(self, arg_names, args):
+    def check_args(self: Self, arg_names: Any, args: Any) -> None:
         if len(args) > len(arg_names):
             raise exception.TypeErrorForFC(
-                self.start_pos, self.end_pos,
+                self.start_pos,
+                self.end_pos,
                 f"{len(args) - len(arg_names)} too many args passed into {self}",
             )
 
         if len(args) < len(arg_names):
             raise exception.TypeErrorForFC(
-                self.start_pos, self.end_pos,
+                self.start_pos,
+                self.end_pos,
                 f"{len(arg_names) - len(args)} too few args passed into {self}",
             )
 
     @staticmethod
-    def populate_args(arg_names, args, new_symbol):
+    def populate_args(arg_names: Any, args: Any, new_symbol: Any) -> None:
         for i in range(len(args)):
             arg_name = arg_names[i]
             arg_value = args[i]
             new_symbol.set(arg_name, arg_value)
 
-    def check_and_populate_args(self, arg_names, args, new_symbol):
+    def check_and_populate_args(
+        self: Self, arg_names: Any, args: Any, new_symbol: Any
+    ) -> None:
         self.check_args(arg_names, args)
         self.populate_args(arg_names, args, new_symbol)
 
-    def is_true(self):
+    def is_true(self: Self) -> bool:
         return True
 
     @abstractmethod
-    def copy(self):
+    def copy(self: Self) -> None:
         pass
 
 
 class Function(BaseFunction):
-    __slots__ = ("value", "show_value", "body_node", "arg_names", "support_chinese", "father_call", "closure",
-                 "politeness", "politeness_enabled", "memoize", "cache_signature")
+    __slots__ = (
+        "value",
+        "show_value",
+        "body_node",
+        "arg_names",
+        "support_chinese",
+        "father_call",
+        "closure",
+        "politeness",
+        "politeness_enabled",
+        "memoize",
+        "cache_signature",
+    )
 
-    def __init__(self, name, body_node, arg_names, support_chinese, father_call, closure=None, politeness=0,
-                 politeness_enabled=False, memoize=False, cache_signature=None):
+    def __init__(
+        self: Self,
+        name: Any,
+        body_node: Any,
+        arg_names: Any,
+        support_chinese: Any,
+        father_call: Any,
+        closure: Any = None,
+        politeness: Any = 0,
+        politeness_enabled: Any = False,
+        memoize: Any = False,
+        cache_signature: Any = None,
+    ) -> None:
         super().__init__(name)
         self.value = f"<Function {self.name} @ self>"
         self.show_value = None
@@ -307,13 +408,24 @@ class Function(BaseFunction):
         self.memoize = memoize
         self.cache_signature = cache_signature
 
-    def execute(self, args, parent_symbol):
+    def execute(self: Self, args: Any, parent_symbol: Any) -> Any:
         return self.execute_method(args, parent_symbol, None)
 
-    def execute_method(self, args, parent_symbol, instance, owner_class=None):
+    def execute_method(
+        self: Self,
+        args: Any,
+        parent_symbol: Any,
+        instance: Any,
+        owner_class: Any = None,
+    ) -> Any:
         memo_key = None
-        if self.memoize and self.cache_signature and cache.ENABLED and \
-                Interpreter.active_politeness >= 0 and self.politeness >= 0:
+        if (
+            self.memoize
+            and self.cache_signature
+            and cache.ENABLED
+            and Interpreter.active_politeness >= 0
+            and self.politeness >= 0
+        ):
             encoded_args = [Interpreter.encode_cache_value(arg) for arg in args]
             if all(item is not None for item in encoded_args):
                 memo_key = cache.function_key(self.cache_signature, encoded_args)
@@ -326,29 +438,35 @@ class Function(BaseFunction):
         interpreter = Interpreter()
         interpreter.owner_class = owner_class
         interpreter.politeness_enabled = self.politeness_enabled
-        # 调试档会盖过被调函数的档位，保证 or else! 里调用的代码也不优化
+
         if self.politeness_enabled:
-            interpreter.politeness = -1 if Interpreter.active_politeness < 0 else self.politeness
+            interpreter.politeness = (
+                -1 if Interpreter.active_politeness < 0 else self.politeness
+            )
         else:
             interpreter.politeness = 0
-        # 模块里的函数按定义处的作用域找名字，否则导入后调不到同模块的其它函数
-        exec_ctx = self.generate_new_context(self.closure if self.closure is not None else parent_symbol)
+
+        exec_ctx = self.generate_new_context(
+            self.closure if self.closure is not None else parent_symbol
+        )
 
         self.check_and_populate_args(self.arg_names, args, exec_ctx)
 
         if instance is not None:
-            # 两种关键字写法指向同一个实例，中文方言里就不用混着写 self
             exec_ctx.set("self", instance)
             exec_ctx.set("自身", instance)
 
-            # super 从定义这个方法的类的父类开始找，而不是从实例的类开始
-            proxy = SuperProxy(instance, owner_class.parent if owner_class is not None else None)
+            proxy = SuperProxy(
+                instance, owner_class.parent if owner_class is not None else None
+            )
             exec_ctx.set("super", proxy)
             exec_ctx.set("父类", proxy)
 
         result = Boolean(None)
         try:
-            interpreter.visit(self.body_node, exec_ctx, self.support_chinese, self.father_call)
+            interpreter.visit(
+                self.body_node, exec_ctx, self.support_chinese, self.father_call
+            )
         except ReturnSignal as signal:
             result = signal.value
 
@@ -359,21 +477,46 @@ class Function(BaseFunction):
 
         return result
 
-    def copy(self):
-        copy = Function(self.name, self.body_node, self.arg_names, self.support_chinese, self.father_call,
-                        self.closure, self.politeness, self.politeness_enabled, self.memoize,
-                        self.cache_signature)
+    def copy(self: Self) -> Any:
+        copy = Function(
+            self.name,
+            self.body_node,
+            self.arg_names,
+            self.support_chinese,
+            self.father_call,
+            self.closure,
+            self.politeness,
+            self.politeness_enabled,
+            self.memoize,
+            self.cache_signature,
+        )
         copy.set_pos(self.start_pos, self.end_pos)
         return copy
 
-    def __repr__(self):
+    def __repr__(self: Self) -> str:
         return f"<Function {self.name} @ self>"
 
 
 class Class(BaseDataStructure):
-    __slots__ = ("name", "methods", "statics", "abstract_names", "parent", "value", "method_cache", "static_cache")
+    __slots__ = (
+        "name",
+        "methods",
+        "statics",
+        "abstract_names",
+        "parent",
+        "value",
+        "method_cache",
+        "static_cache",
+    )
 
-    def __init__(self, name, methods, parent=None, statics=None, abstract_names=None):
+    def __init__(
+        self: Self,
+        name: Any,
+        methods: Any,
+        parent: Any = None,
+        statics: Any = None,
+        abstract_names: Any = None,
+    ) -> None:
         super().__init__(self)
         self.name = name
         self.methods = methods
@@ -382,11 +525,11 @@ class Class(BaseDataStructure):
         self.parent = parent
         self.value = f"<Class {self.name}>"
         self.start_pos = self.end_pos = None
-        # 类定义完就不再变，方法解析结果可以一直留着
+
         self.method_cache = {}
         self.static_cache = {}
 
-    def find_method(self, name):
+    def find_method(self: Self, name: Any) -> Any:
         cached = self.method_cache.get(name)
         if cached is not None:
             return cached
@@ -403,7 +546,7 @@ class Class(BaseDataStructure):
         self.method_cache[name] = cached
         return cached
 
-    def find_static(self, name):
+    def find_static(self: Self, name: Any) -> Any:
         cached = self.static_cache.get(name)
         if cached is not None:
             return cached
@@ -420,7 +563,7 @@ class Class(BaseDataStructure):
         self.static_cache[name] = cached
         return cached
 
-    def missing_abstracts(self):
+    def missing_abstracts(self: Self) -> Any:
         names = set()
         group = self
         while group is not None:
@@ -432,21 +575,26 @@ class Class(BaseDataStructure):
             owner, function = self.find_method(name)
             if function is None:
                 owner, function = self.find_static(name)
-            if function is not None and owner is not None and name in owner.abstract_names:
+            if (
+                function is not None
+                and owner is not None
+                and name in owner.abstract_names
+            ):
                 missing.append(name)
         return missing
 
-    def execute(self, args, parent_symbol):
+    def execute(self: Self, args: Any, parent_symbol: Any) -> Any:
         missing = self.missing_abstracts()
         if missing:
             raise exception.TypeErrorForFC(
-                self.start_pos, self.end_pos,
-                f"'{self.name}' is abstract, '{missing[0]}' has no implementation")
+                self.start_pos,
+                self.end_pos,
+                f"'{self.name}' is abstract, '{missing[0]}' has no implementation",
+            )
 
         instance = ClassInstance(self)
         instance.set_pos(self.start_pos, self.end_pos)
 
-        # 构造方法按名字找，找不到就沿父类往上找
         owner_group, initializer = self.find_method("init")
         if initializer is None:
             owner_group, initializer = self.find_method("初始化")
@@ -454,85 +602,88 @@ class Class(BaseDataStructure):
         if initializer is None:
             if args:
                 raise exception.TypeErrorForFC(
-                    self.start_pos, self.end_pos,
-                    f"Class '{self.name}' takes no args, but {len(args)} were passed")
+                    self.start_pos,
+                    self.end_pos,
+                    f"Class '{self.name}' takes no args, but {len(args)} were passed",
+                )
             return instance
 
         initializer.execute_method(args, parent_symbol, instance, owner_group)
         return instance
 
-    def is_true(self):
+    def is_true(self: Self) -> bool:
         return True
 
-    def copy(self):
-        # 类是不可变的值，复制会把实例的 group 和符号表里的类变成两个对象，
+    def copy(self: Self) -> Self:
+
         return self
 
-    def __repr__(self):
+    def __repr__(self: Self) -> str:
         return f"<Class {self.name}>"
 
 
 class SuperProxy(BaseDataStructure):
     __slots__ = ("instance", "group", "value")
 
-    def __init__(self, instance, group):
+    def __init__(self: Self, instance: Any, group: Any) -> None:
         super().__init__(self)
         self.instance = instance
         self.group = group
         self.value = f"<super of {instance.group.name}>"
         self.start_pos = self.end_pos = None
 
-    def is_true(self):
+    def is_true(self: Self) -> bool:
         return True
 
-    def copy(self):
+    def copy(self: Self) -> Any:
         return SuperProxy(self.instance, self.group)
 
-    def __repr__(self):
+    def __repr__(self: Self) -> str:
         return f"<super of {self.instance.group.name}>"
 
 
 class ClassInstance(BaseDataStructure):
     __slots__ = ("group", "fields", "value")
 
-    def __init__(self, group: Class):
+    def __init__(self: Self, group: Class) -> None:
         super().__init__(self)
         self.group = group
         self.fields = {}
         self.value = f"<{group.name} instance>"
         self.start_pos = self.end_pos = None
 
-    def execute(self, args, parent_symbol):
+    def execute(self: Self, args: Any, parent_symbol: Any) -> None:
         raise exception.TypeErrorForFC(
-            self.start_pos, self.end_pos,
-            f"'{self.group.name}' instance is not callable")
+            self.start_pos,
+            self.end_pos,
+            f"'{self.group.name}' instance is not callable",
+        )
 
-    def eq_to(self, other):
-        # 同一个类的两个实例只是长得一样，不能算相等
+    def eq_to(self: Self, other: Any) -> Any:
+
         return Boolean(self is other).set_pos(self.start_pos, self.end_pos), None
 
-    def ne_to(self, other):
+    def ne_to(self: Self, other: Any) -> Any:
         return Boolean(self is not other).set_pos(self.start_pos, self.end_pos), None
 
-    def is_true(self):
+    def is_true(self: Self) -> bool:
         return True
 
-    def copy(self):
+    def copy(self: Self) -> Any:
         copy = ClassInstance(self.group)
         copy.fields = self.fields
         copy.set_pos(self.start_pos, self.end_pos)
         return copy
 
-    def __repr__(self):
+    def __repr__(self: Self) -> str:
         return f"<{self.group.name} instance>"
 
 
-def stringify(value, parent_symbol):
-    # 打印/转文本才算观测，薛定谔值到这里才坍缩
+def stringify(value: Any, parent_symbol: Any) -> Any:
+
     if isinstance(value, Superposition):
         value = value.collapse()
 
-    # 实例定义了 toString 就让它决定自己的文本形式
     if isinstance(value, ClassInstance):
         owner, method = value.group.find_method("toString")
         if method is None:
@@ -545,141 +696,177 @@ def stringify(value, parent_symbol):
 class BuiltinFunction(BaseFunction):
     __slots__ = ("value",)
 
-    def __init__(self, name):
+    def __init__(self: Self, name: Any) -> None:
         super().__init__(name)
         self.value = f"<Built-in Function {self.name} @ self>"
 
-    def execute(self, args, parent_symbol):
+    def execute(self: Self, args: Any, parent_symbol: Any) -> Any:
         symbol = self.generate_new_context(parent_symbol)
 
-        method_name = f'execute_{self.name}'
+        method_name = f"execute_{self.name}"
         method = getattr(self, method_name, self.no_visit_method)
 
         self.check_and_populate_args(method.arg_names, args, symbol)
         return method(symbol)
 
-    def no_visit_method(self, symbol):
-        raise Exception(f'No execute_{self.name} method defined')
+    def no_visit_method(self: Self, symbol: Any) -> None:
+        raise Exception(f"No execute_{self.name} method defined")
 
-    def execute_output(self, symbol):
-        content = symbol.get('content')
+    def execute_output(self: Self, symbol: Any) -> Any:
+        content = symbol.get("content")
         if isinstance(content, BaseNullCallBackButValue):
             return BaseNullCallBackButValue(Boolean(None))
 
-        # 走 repr，Boolean 才会打印成 true/false 而不是内部的 1/0
         print(stringify(content, symbol))
         return BaseNullCallBackButValue(Boolean(None))
-    execute_output.arg_names = ['content']
 
-    def execute_output_cnkeyword(self, symbol):
+    execute_output.arg_names = ["content"]
+
+    def execute_output_cnkeyword(self: Self, symbol: Any) -> Any:
         return self.execute_output(symbol)
-    execute_output_cnkeyword.arg_names = ['content']
 
-    def execute_readline(self, symbol):
+    execute_output_cnkeyword.arg_names = ["content"]
+
+    def execute_readline(self: Self, symbol: Any) -> Any:
         return String(input(symbol.get("content")))
-    execute_readline.arg_names = ['content']
 
-    def execute_readline_cnkeyword(self, symbol):
+    execute_readline.arg_names = ["content"]
+
+    def execute_readline_cnkeyword(self: Self, symbol: Any) -> Any:
         return self.execute_readline(symbol)
-    execute_readline_cnkeyword.arg_names = ['content']
 
-    def execute_run(self, symbol):
-        filename = symbol.get('filename')
+    execute_readline_cnkeyword.arg_names = ["content"]
+
+    def execute_run(self: Self, symbol: Any) -> Any:
+        filename = symbol.get("filename")
         if not isinstance(filename, String):
             raise exception.TypeErrorForFC(
-                self.start_pos, self.end_pos,
-                f"The argument 'filename' must be 'String', not '{type(filename).__name__}'")
+                self.start_pos,
+                self.end_pos,
+                (
+                    f"The argument 'filename' must be 'String', "
+                    f"not '{type(filename).__name__}'"
+                ),
+            )
         filename = filename.value
         if not os.path.exists(filename):
             raise exception.FileNotFoundErrorForFC(
-                self.start_pos, self.end_pos,
-                f"File {filename} does not exist")
-        with open(filename, 'r', encoding='utf-8') as f:
+                self.start_pos, self.end_pos, f"File {filename} does not exist"
+            )
+        with open(filename, "r", encoding="utf-8") as f:
             code = f.read()
 
-        interpreted_ = run(code, pathlib.Path(filename).suffix.lower() == ".epsc",
-                           filename, self.start_pos.quote_module, symbol)
+        interpreted_ = run(
+            code,
+            pathlib.Path(filename).suffix.lower() == ".epsc",
+            filename,
+            self.start_pos.quote_module,
+            symbol,
+        )
         if isinstance(interpreted_, exception.BaseExceptionForFC):
             raise exception.RuntimeErrorForFC(
-                self.start_pos, self.end_pos,
+                self.start_pos,
+                self.end_pos,
                 f"Failed to run script '{filename}'\n\n"
-                f"\033[35mBecause\033[0m: \033[91m\n{interpreted_.as_string()}\033[0m"
+                f"\033[35mBecause\033[0m: \033[91m\n{interpreted_.as_string()}\033[0m",
             )
         return BaseNullCallBackButValue(None)
-    execute_run.arg_names = ['filename']
 
-    def execute_run_cnkeyword(self, symbol):
+    execute_run.arg_names = ["filename"]
+
+    def execute_run_cnkeyword(self: Self, symbol: Any) -> Any:
         return self.execute_run(symbol)
-    execute_run_cnkeyword.arg_names = ['filename']
 
-    def execute_set_cache(self, symbol):
-        enabled = symbol.get('enabled')
+    execute_run_cnkeyword.arg_names = ["filename"]
+
+    def execute_set_cache(self: Self, symbol: Any) -> Any:
+        enabled = symbol.get("enabled")
         if not isinstance(enabled, Boolean) or enabled.value == "null":
-            actual = "null" if isinstance(enabled, Boolean) and enabled.value == "null" else type(enabled).__name__
+            actual = (
+                "null"
+                if isinstance(enabled, Boolean) and enabled.value == "null"
+                else type(enabled).__name__
+            )
             raise exception.TypeErrorForFC(
-                self.start_pos, self.end_pos,
-                f"The argument 'enabled' must be 'Boolean', not '{actual}'")
+                self.start_pos,
+                self.end_pos,
+                f"The argument 'enabled' must be 'Boolean', not '{actual}'",
+            )
         enabled_value = enabled.value == "1"
         cache.set_enabled(enabled_value)
         return BaseNullCallBackButValue(Boolean(enabled_value))
-    execute_set_cache.arg_names = ['enabled']
 
-    def execute_set_cache_cnkeyword(self, symbol):
+    execute_set_cache.arg_names = ["enabled"]
+
+    def execute_set_cache_cnkeyword(self: Self, symbol: Any) -> Any:
         return self.execute_set_cache(symbol)
-    execute_set_cache_cnkeyword.arg_names = ['enabled']
 
-    def execute_set_cache_size(self, symbol):
-        size = symbol.get('size')
+    execute_set_cache_cnkeyword.arg_names = ["enabled"]
+
+    def execute_set_cache_size(self: Self, symbol: Any) -> Any:
+        size = symbol.get("size")
         if not isinstance(size, Integer):
             raise exception.TypeErrorForFC(
-                self.start_pos, self.end_pos,
-                f"The argument 'size' must be 'Integer', not '{type(size).__name__}'")
+                self.start_pos,
+                self.end_pos,
+                (f"The argument 'size' must be 'Integer', not '{type(size).__name__}'"),
+            )
         try:
             size_value = int(size.value)
         except ValueError:
             raise exception.TypeErrorForFC(
-                self.start_pos, self.end_pos,
-                f"The argument 'size' must be an integer")
+                self.start_pos, self.end_pos, "The argument 'size' must be an integer"
+            )
         if size_value <= 0:
             raise exception.ValueErrorForFC(
-                self.start_pos, self.end_pos,
-                "Cache size must be greater than 0")
+                self.start_pos, self.end_pos, "Cache size must be greater than 0"
+            )
         cache.set_max_size(size_value)
         return BaseNullCallBackButValue(Integer(size_value))
-    execute_set_cache_size.arg_names = ['size']
 
-    def execute_set_cache_size_cnkeyword(self, symbol):
+    execute_set_cache_size.arg_names = ["size"]
+
+    def execute_set_cache_size_cnkeyword(self: Self, symbol: Any) -> Any:
         return self.execute_set_cache_size(symbol)
-    execute_set_cache_size_cnkeyword.arg_names = ['size']
 
-    def execute_Integer(self, symbol):
+    execute_set_cache_size_cnkeyword.arg_names = ["size"]
+
+    def execute_Integer(self: Self, symbol: Any) -> Any:
         try:
-            return Integer(int(symbol.get('value').value))
+            return Integer(int(symbol.get("value").value))
         except (ValueError, TypeError):
             raise exception.TypeErrorForFC(
-                self.start_pos, self.end_pos,
-                f"The argument 'value' can not convert to 'Integer'")
-    execute_Integer.arg_names = ['value']
+                self.start_pos,
+                self.end_pos,
+                "The argument 'value' can not convert to 'Integer'",
+            )
 
-    def execute_Integer_cnkeyword(self, symbol):
+    execute_Integer.arg_names = ["value"]
+
+    def execute_Integer_cnkeyword(self: Self, symbol: Any) -> Any:
         return self.execute_Integer(symbol)
-    execute_Integer_cnkeyword.arg_names = ['value']
 
-    def execute_String(self, symbol):
-        return String(stringify(symbol.get('value'), symbol))
-    execute_String.arg_names = ['value']
+    execute_Integer_cnkeyword.arg_names = ["value"]
 
-    def execute_String_cnkeyword(self, symbol):
+    def execute_String(self: Self, symbol: Any) -> Any:
+        return String(stringify(symbol.get("value"), symbol))
+
+    execute_String.arg_names = ["value"]
+
+    def execute_String_cnkeyword(self: Self, symbol: Any) -> Any:
         return self.execute_String(symbol)
-    execute_String_cnkeyword.arg_names = ['value']
 
-    def execute_isinstance(self, symbol):
-        value = symbol.get('value')
-        group = symbol.get('class')
+    execute_String_cnkeyword.arg_names = ["value"]
+
+    def execute_isinstance(self: Self, symbol: Any) -> Any:
+        value = symbol.get("value")
+        group = symbol.get("class")
         if not isinstance(group, Class):
             raise exception.TypeErrorForFC(
-                self.start_pos, self.end_pos,
-                f"The argument 'class' must be 'Class', not '{type(group).__name__}'")
+                self.start_pos,
+                self.end_pos,
+                (f"The argument 'class' must be 'Class', not '{type(group).__name__}'"),
+            )
 
         found = False
         if isinstance(value, ClassInstance):
@@ -697,141 +884,197 @@ class BuiltinFunction(BaseFunction):
                     break
                 current = current.parent
         return Boolean(found)
-    execute_isinstance.arg_names = ['value', 'class']
 
-    def execute_isinstance_cnkeyword(self, symbol):
+    execute_isinstance.arg_names = ["value", "class"]
+
+    def execute_isinstance_cnkeyword(self: Self, symbol: Any) -> Any:
         return self.execute_isinstance(symbol)
-    execute_isinstance_cnkeyword.arg_names = ['value', 'class']
 
-    def execute_Float(self, symbol):
+    execute_isinstance_cnkeyword.arg_names = ["value", "class"]
+
+    def execute_Float(self: Self, symbol: Any) -> Any:
         try:
-            return Float(float(symbol.get('value').value), len(str(symbol.get('value').value)))
+            return Float(
+                float(symbol.get("value").value), len(str(symbol.get("value").value))
+            )
         except (ValueError, TypeError):
             raise exception.TypeErrorForFC(
-                self.start_pos, self.end_pos,
-                f"The argument 'value' can not convert to 'Float'")
-    execute_Float.arg_names = ['value']
+                self.start_pos,
+                self.end_pos,
+                "The argument 'value' can not convert to 'Float'",
+            )
 
-    def execute_Float_cnkeyword(self, symbol):
+    execute_Float.arg_names = ["value"]
+
+    def execute_Float_cnkeyword(self: Self, symbol: Any) -> Any:
         return self.execute_Float(symbol)
-    execute_Float_cnkeyword.arg_names = ['value']
 
-    def execute_memory(self, symbol):
+    execute_Float_cnkeyword.arg_names = ["value"]
+
+    def execute_memory(self: Self, symbol: Any) -> Any:
         global MEMORY_TOP
 
-        size = symbol.get('size')
+        size = symbol.get("size")
         if not isinstance(size, Integer):
             raise exception.TypeErrorForFC(
-                self.start_pos, self.end_pos,
-                f"The argument 'size' must be 'Integer', not '{type(size).__name__}'")
+                self.start_pos,
+                self.end_pos,
+                (f"The argument 'size' must be 'Integer', not '{type(size).__name__}'"),
+            )
 
         try:
             count = int(size.value)
         except ValueError:
             raise exception.TypeErrorForFC(
-                self.start_pos, self.end_pos,
-                "The argument 'size' must be a whole number")
+                self.start_pos,
+                self.end_pos,
+                "The argument 'size' must be a whole number",
+            )
 
         if count <= 0:
             raise exception.ValueErrorForFC(
-                self.start_pos, self.end_pos,
-                "Memory size must be greater than 0")
+                self.start_pos, self.end_pos, "Memory size must be greater than 0"
+            )
 
         block = MemoryBlock([Boolean(None) for _ in range(count)], MEMORY_TOP)
         MEMORY_TOP += count
         return Pointer(MemoryLocation(block, 0))
-    execute_memory.arg_names = ['size']
 
-    def execute_memory_cnkeyword(self, symbol):
+    execute_memory.arg_names = ["size"]
+
+    def execute_memory_cnkeyword(self: Self, symbol: Any) -> Any:
         return self.execute_memory(symbol)
-    execute_memory_cnkeyword.arg_names = ['size']
 
-    def copy(self):
+    execute_memory_cnkeyword.arg_names = ["size"]
+
+    def copy(self: Self) -> Any:
         copy = BuiltinFunction(self.name)
         copy.set_pos(self.start_pos, self.end_pos)
         return copy
 
-    def is_chinese(self):
+    def is_chinese(self: Self) -> Any:
         return "_cnkeyword" in self.name
 
-    def __repr__(self):
+    def __repr__(self: Self) -> str:
         return f"<Built-in function {self.name}>"
 
 
 class Array(BaseDataStructure):
     __slots__ = ("value",)
 
-    def __init__(self, element_nodes: list[BaseDataStructure]):
+    def __init__(self: Self, element_nodes: list[BaseDataStructure]) -> None:
         super().__init__(self)
         self.value = element_nodes
         self.start_pos = self.end_pos = None
 
-    def set_pos(self, pos_start: token.Position | None = None, pos_end: token.Position | None = None):
+    def set_pos(
+        self: Self,
+        pos_start: token.Position | None = None,
+        pos_end: token.Position | None = None,
+    ) -> Self:
         self.start_pos = pos_start
         self.end_pos = pos_end
         return self
 
-    def sub_block(self, from_, to, step):
+    def sub_block(
+        self: Self, from_: Any, to: Any, step: Any
+    ) -> tuple[BaseDataStructure | None, RuntimeResult | None]:
         if not isinstance(from_, Integer):
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                self.start_pos, self.end_pos,
-                f"The argument 'from_' must be 'Integer', not '{type(from_).__name__}'"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    self.start_pos,
+                    self.end_pos,
+                    (
+                        f"The argument 'from_' must be 'Integer', "
+                        f"not '{type(from_).__name__}'"
+                    ),
+                )
+            )
         if to is not None and not isinstance(to, Integer):
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                self.start_pos, self.end_pos,
-                f"The argument 'to' must be 'Integer', not '{type(to).__name__}'"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    self.start_pos,
+                    self.end_pos,
+                    (f"The argument 'to' must be 'Integer', not '{type(to).__name__}'"),
+                )
+            )
         if step is not None and not isinstance(step, Integer):
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                self.start_pos, self.end_pos,
-                f"The argument 'step' must be 'Integer', not '{type(step).__name__}'"))
-        if hasattr(from_, "value"): from_ = int(from_.value)
-        if hasattr(to, "value"): to = int(to.value)
-        if hasattr(step, "value"): step = int(step.value)
-        if step is None: step = 1
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    self.start_pos,
+                    self.end_pos,
+                    (
+                        f"The argument 'step' must be 'Integer', "
+                        f"not '{type(step).__name__}'"
+                    ),
+                )
+            )
+        if hasattr(from_, "value"):
+            from_ = int(from_.value)
+        if hasattr(to, "value"):
+            to = int(to.value)
+        if hasattr(step, "value"):
+            step = int(step.value)
+        if step is None:
+            step = 1
         if step == 0:
-            return None, RuntimeResult().failure(exception.ValueErrorForFC(
-                self.start_pos, self.end_pos,
-                "Slice step can not be 0"))
+            return None, RuntimeResult().failure(
+                exception.ValueErrorForFC(
+                    self.start_pos, self.end_pos, "Slice step can not be 0"
+                )
+            )
         if to is None:
-            # 只给起点时按下标取单个元素，越界要报 ValueErrorForFC，不能漏成 Python 的 IndexError
             if not -len(self.value) <= from_ < len(self.value):
-                return None, RuntimeResult().failure(exception.ValueErrorForFC(
-                    self.start_pos, self.end_pos,
-                    f"Index {from_} is out of range for 'Array' of length {len(self.value)}"))
+                return None, RuntimeResult().failure(
+                    exception.ValueErrorForFC(
+                        self.start_pos,
+                        self.end_pos,
+                        (
+                            f"Index {from_} is out of range for 'Array' "
+                            f"of length {len(self.value)}"
+                        ),
+                    )
+                )
             return self.value[from_], None
         return Array(self.value[from_:to:step]), None
 
-    def add_to(self, other):
-        # 用新列表，别把左边那个数组改掉，否则 a + x 会顺手污染 a
+    def add_to(self: Self, other: Any) -> Any:
+
         return Array(self.value + [other]), None
 
-    def mul_by(self, other):
+    def mul_by(self: Self, other: Any) -> Any:
         if not isinstance(other, Integer):
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                self.start_pos, self.end_pos,
-                f"The argument 'other' must be 'Integer', not '{type(other).__name__}'"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    self.start_pos,
+                    self.end_pos,
+                    (
+                        f"The argument 'other' must be 'Integer', "
+                        f"not '{type(other).__name__}'"
+                    ),
+                )
+            )
         return Array(self.value * int(other.value)), None
 
-    def is_true(self):
+    def is_true(self: Self) -> Any:
         return len(self.value) > 0
 
-    # customize
-    def append(self, other):
+    def append(self: Self, other: Any) -> Any:
         self.value.append(other)
         return BaseNullCallBackButValue(None)
 
-    def 添加(self, other):
+    def 添加(self: Self, other: Any) -> Any:
         self.value.append(other)
         return BaseNullCallBackButValue(None)
 
-    def __repr__(self):
+    def __repr__(self: Self) -> str:
         return f"[{', '.join([str(element) for element in self.value])}]"
 
 
 class Boolean(BaseDataStructure):
     __slots__ = ("value",)
 
-    def __init__(self, value: bool | None):
+    def __init__(self: Self, value: bool | None) -> None:
         super().__init__(self)
         if value is True:
             self.value = "1"
@@ -843,21 +1086,27 @@ class Boolean(BaseDataStructure):
 
         self.set_pos()
 
-    def set_pos(self, pos_start: token.Position | None = None, pos_end: token.Position | None = None):
+    def set_pos(
+        self: Self,
+        pos_start: token.Position | None = None,
+        pos_end: token.Position | None = None,
+    ) -> Self:
         self.start_pos = pos_start
         self.end_pos = pos_end
         return self
 
-    def eq_to(self, other):
-        return Boolean(self.value == other.value).set_pos(self.start_pos, other.end_pos), None
+    def eq_to(self: Self, other: Any) -> Any:
+        return Boolean(self.value == other.value).set_pos(
+            self.start_pos, other.end_pos
+        ), None
 
-    def is_true(self):
+    def is_true(self: Self) -> bool:
         if self.value == "0":
             return False
         else:
             return True
 
-    def __repr__(self):
+    def __repr__(self: Self) -> str:
         if self.value == "1":
             return "true"
         elif self.value == "0":
@@ -869,98 +1118,165 @@ class Boolean(BaseDataStructure):
 class String(BaseDataStructure):
     __slots__ = ("value",)
 
-    def __init__(self, value: str):
+    def __init__(self: Self, value: str) -> None:
         super().__init__(self)
         self.value = value
         self.start_pos = self.end_pos = None
 
         self.set_pos()
 
-    def set_pos(self, pos_start: token.Position | None = None, pos_end: token.Position | None = None):
+    def set_pos(
+        self: Self,
+        pos_start: token.Position | None = None,
+        pos_end: token.Position | None = None,
+    ) -> Self:
         self.start_pos = pos_start
         self.end_pos = pos_end
         return self
 
-    def add_to(self, other):
+    def add_to(self: Self, other: Any) -> Any:
         if not isinstance(other, String):
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                other.start_pos, other.end_pos,
-                f"Unsupported operator '+' for '{type(self).__name__}' and '{type(other).__name__}'"))
-        return String(self.value + other.value).set_pos(self.start_pos, other.end_pos), None
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    other.start_pos,
+                    other.end_pos,
+                    _unsupported_operator_message(
+                        "+", type(self).__name__, type(other).__name__
+                    ),
+                )
+            )
+        return String(self.value + other.value).set_pos(
+            self.start_pos, other.end_pos
+        ), None
 
-    def mul_by(self, other):
+    def mul_by(self: Self, other: Any) -> Any:
         if isinstance(other, Integer):
-            return String(self.value * int(other.value)).set_pos(self.start_pos, other.end_pos), None
-        return None, RuntimeResult().failure(exception.TypeErrorForFC(
-            other.start_pos, other.end_pos,
-            f"Unsupported operator '*' for '{type(self).__name__}' and '{type(other).__name__}'"))
+            return String(self.value * int(other.value)).set_pos(
+                self.start_pos, other.end_pos
+            ), None
+        return None, RuntimeResult().failure(
+            exception.TypeErrorForFC(
+                other.start_pos,
+                other.end_pos,
+                _unsupported_operator_message(
+                    "*", type(self).__name__, type(other).__name__
+                ),
+            )
+        )
 
-    def sub_block(self, from_, to, step):
+    def sub_block(
+        self: Self, from_: Any, to: Any, step: Any
+    ) -> tuple[BaseDataStructure | None, RuntimeResult | None]:
         if not isinstance(from_, Integer):
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                self.start_pos, self.end_pos,
-                f"The argument 'from_' must be 'Integer', not '{type(from_).__name__}'"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    self.start_pos,
+                    self.end_pos,
+                    (
+                        f"The argument 'from_' must be 'Integer', "
+                        f"not '{type(from_).__name__}'"
+                    ),
+                )
+            )
         if to is not None and not isinstance(to, Integer):
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                self.start_pos, self.end_pos,
-                f"The argument 'to' must be 'Integer', not '{type(to).__name__}'"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    self.start_pos,
+                    self.end_pos,
+                    (f"The argument 'to' must be 'Integer', not '{type(to).__name__}'"),
+                )
+            )
         if step is not None and not isinstance(step, Integer):
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                self.start_pos, self.end_pos,
-                f"The argument 'step' must be 'Integer', not '{type(step).__name__}'"))
-        if hasattr(from_, "value"): from_ = int(from_.value)
-        if hasattr(to, "value"): to = int(to.value)
-        if hasattr(step, "value"): step = int(step.value)
-        if step is None: step = 1
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    self.start_pos,
+                    self.end_pos,
+                    (
+                        f"The argument 'step' must be 'Integer', "
+                        f"not '{type(step).__name__}'"
+                    ),
+                )
+            )
+        if hasattr(from_, "value"):
+            from_ = int(from_.value)
+        if hasattr(to, "value"):
+            to = int(to.value)
+        if hasattr(step, "value"):
+            step = int(step.value)
+        if step is None:
+            step = 1
         if step == 0:
-            return None, RuntimeResult().failure(exception.ValueErrorForFC(
-                self.start_pos, self.end_pos,
-                "Slice step can not be 0"))
+            return None, RuntimeResult().failure(
+                exception.ValueErrorForFC(
+                    self.start_pos, self.end_pos, "Slice step can not be 0"
+                )
+            )
         if to is None:
             if not -len(self.value) <= from_ < len(self.value):
-                return None, RuntimeResult().failure(exception.ValueErrorForFC(
-                    self.start_pos, self.end_pos,
-                    f"Index {from_} is out of range for 'String' of length {len(self.value)}"))
+                return None, RuntimeResult().failure(
+                    exception.ValueErrorForFC(
+                        self.start_pos,
+                        self.end_pos,
+                        (
+                            f"Index {from_} is out of range for 'String' "
+                            f"of length {len(self.value)}"
+                        ),
+                    )
+                )
             return String(self.value[from_]), None
         return String(self.value[from_:to:step]), None
 
-    def is_true(self):
+    def is_true(self: Self) -> Any:
         return self.value != ""
 
-    def __repr__(self):
+    def __repr__(self: Self) -> str:
         return f"{self.value}"
 
 
 class Dict(BaseDataStructure):
     __slots__ = ("value",)
 
-    def __init__(self):
+    def __init__(self: Self) -> None:
         super().__init__(self)
         self.value = {}
         self.start_pos = self.end_pos = None
 
-    def is_true(self):
+    def is_true(self: Self) -> Any:
         return len(self.value) > 0
 
-    def sub_block(self, from_, to, step):
+    def sub_block(
+        self: Self, from_: Any, to: Any, step: Any
+    ) -> tuple[BaseDataStructure | None, RuntimeResult | None]:
         if to is not None or step is not None:
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                self.start_pos, self.end_pos,
-                "Dictionary does not support slices"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    self.start_pos, self.end_pos, "Dictionary does not support slices"
+                )
+            )
 
         if not isinstance(from_, String):
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                self.start_pos, self.end_pos,
-                f"Dictionary key must be 'String', not '{type(from_).__name__}'"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    self.start_pos,
+                    self.end_pos,
+                    f"Dictionary key must be 'String', not '{type(from_).__name__}'",
+                )
+            )
 
         if from_.value not in self.value:
-            return None, RuntimeResult().failure(exception.NameErrorForFC(
-                self.start_pos, self.end_pos,
-                f"'{from_.value}' is not defined in dictionary"))
+            return None, RuntimeResult().failure(
+                exception.NameErrorForFC(
+                    self.start_pos,
+                    self.end_pos,
+                    f"'{from_.value}' is not defined in dictionary",
+                )
+            )
 
         return self.value[from_.value], None
 
-    def _compare(self, other):
+    def _compare(
+        self: Self, other: Any
+    ) -> tuple[BaseDataStructure | None, RuntimeResult | None]:
         if not isinstance(other, Dict) or len(self.value) != len(other.value):
             return Boolean(False), None
 
@@ -976,33 +1292,41 @@ class Dict(BaseDataStructure):
 
         return Boolean(True), None
 
-    def eq_to(self, other):
+    def eq_to(self: Self, other: Any) -> Any:
         equal, error = self._compare(other)
         if error is not None:
             return None, error
         return equal.set_pos(self.start_pos, other.end_pos), None
 
-    def ne_to(self, other):
+    def ne_to(self: Self, other: Any) -> Any:
         equal, error = self._compare(other)
         if error is not None:
             return None, error
         return Boolean(not equal.is_true()).set_pos(self.start_pos, other.end_pos), None
 
     @staticmethod
-    def _check_args(args, count, name, start_pos, end_pos):
+    def _check_args(
+        args: Any, count: Any, name: Any, start_pos: Any, end_pos: Any
+    ) -> None:
         if len(args) != count:
             raise exception.TypeErrorForFC(
-                start_pos, end_pos,
-                f"Method '{name}' takes {count} arg(s), but {len(args)} were passed")
+                start_pos,
+                end_pos,
+                f"Method '{name}' takes {count} arg(s), but {len(args)} were passed",
+            )
 
     @staticmethod
-    def _check_key(value, start_pos, end_pos):
+    def _check_key(value: Any, start_pos: Any, end_pos: Any) -> None:
         if not isinstance(value, String):
             raise exception.TypeErrorForFC(
-                start_pos, end_pos,
-                f"Dictionary key must be 'String', not '{type(value).__name__}'")
+                start_pos,
+                end_pos,
+                f"Dictionary key must be 'String', not '{type(value).__name__}'",
+            )
 
-    def call_method(self, name, args, start_pos, end_pos):
+    def call_method(
+        self: Self, name: Any, args: Any, start_pos: Any, end_pos: Any
+    ) -> Any:
         if name in ("set", "设置"):
             self._check_args(args, 2, name, start_pos, end_pos)
             self._check_key(args[0], start_pos, end_pos)
@@ -1015,8 +1339,10 @@ class Dict(BaseDataStructure):
         if name in ("get", "取"):
             if len(args) not in (1, 2):
                 raise exception.TypeErrorForFC(
-                    start_pos, end_pos,
-                    f"Method '{name}' takes 1 or 2 arg(s), but {len(args)} were passed")
+                    start_pos,
+                    end_pos,
+                    f"Method '{name}' takes 1 or 2 arg(s), but {len(args)} were passed",
+                )
             self._check_key(args[0], start_pos, end_pos)
             if args[0].value in self.value:
                 return self.value[args[0].value]
@@ -1057,10 +1383,10 @@ class Dict(BaseDataStructure):
             return BaseNullCallBackButValue(Boolean(None))
 
         raise exception.NameErrorForFC(
-            start_pos, end_pos,
-            f"Method '{name}' is not defined in Dictionary")
+            start_pos, end_pos, f"Method '{name}' is not defined in Dictionary"
+        )
 
-    def __repr__(self):
+    def __repr__(self: Self) -> str:
         pairs = [f'"{key}": {value}' for key, value in self.value.items()]
         return "{" + ", ".join(pairs) + "}"
 
@@ -1068,13 +1394,13 @@ class Dict(BaseDataStructure):
 class Superposition(BaseDataStructure):
     __slots__ = ("values", "collapsed")
 
-    def __init__(self, values):
+    def __init__(self: Self, values: Any) -> None:
         super().__init__(self)
         self.values = values
         self.collapsed = None
         self.start_pos = self.end_pos = None
 
-    def collapse(self):
+    def collapse(self: Self) -> Any:
         if self.collapsed is None:
             value = self.values[random.randrange(len(self.values))]
             if isinstance(value, Superposition):
@@ -1082,182 +1408,292 @@ class Superposition(BaseDataStructure):
             self.collapsed = value
         return self.collapsed
 
-    def is_true(self):
+    def is_true(self: Self) -> Any:
         return self.collapse().is_true()
 
-    def sub_block(self, from_, to, step):
+    def sub_block(
+        self: Self, from_: Any, to: Any, step: Any
+    ) -> tuple[BaseDataStructure | None, RuntimeResult | None]:
         return self.collapse().sub_block(from_, to, step)
 
-    def add_to(self, other):
+    def add_to(self: Self, other: Any) -> Any:
         return self.collapse().add_to(other)
 
-    def sub_by(self, other):
+    def sub_by(self: Self, other: Any) -> Any:
         return self.collapse().sub_by(other)
 
-    def mul_by(self, other):
+    def mul_by(self: Self, other: Any) -> Any:
         return self.collapse().mul_by(other)
 
-    def div_by(self, other):
+    def div_by(self: Self, other: Any) -> Any:
         return self.collapse().div_by(other)
 
-    def pow_by(self, other):
+    def pow_by(self: Self, other: Any) -> Any:
         return self.collapse().pow_by(other)
 
-    def mod_by(self, other):
+    def mod_by(self: Self, other: Any) -> Any:
         return self.collapse().mod_by(other)
 
-    def eq_to(self, other):
+    def eq_to(self: Self, other: Any) -> Any:
         return self.collapse().eq_to(other)
 
-    def ne_to(self, other):
+    def ne_to(self: Self, other: Any) -> Any:
         return self.collapse().ne_to(other)
 
-    def gt_to(self, other):
+    def gt_to(self: Self, other: Any) -> Any:
         return self.collapse().gt_to(other)
 
-    def lt_to(self, other):
+    def lt_to(self: Self, other: Any) -> Any:
         return self.collapse().lt_to(other)
 
-    def gte_to(self, other):
+    def gte_to(self: Self, other: Any) -> Any:
         return self.collapse().gte_to(other)
 
-    def lte_to(self, other):
+    def lte_to(self: Self, other: Any) -> Any:
         return self.collapse().lte_to(other)
 
-    def __repr__(self):
+    def __repr__(self: Self) -> str:
         return str(self.collapse())
 
 
 class Integer(BaseDataStructure):
     __slots__ = ("value",)
 
-    def __init__(self, value: int | str | decimal.Decimal):
+    def __init__(self: Self, value: int | str | decimal.Decimal) -> None:
         super().__init__(self)
         self.value = str(value)
         self.start_pos = self.end_pos = None
 
         self.set_pos()
 
-    def set_pos(self, pos_start: token.Position | None = None, pos_end: token.Position | None = None):
+    def set_pos(
+        self: Self,
+        pos_start: token.Position | None = None,
+        pos_end: token.Position | None = None,
+    ) -> Self:
         self.start_pos = pos_start
         self.end_pos = pos_end
         return self
 
-    def add_to(self, other) -> tuple:
+    def add_to(
+        self: Self, other: Any
+    ) -> tuple[BaseDataStructure | None, RuntimeResult | None]:
         if isinstance(other, String):
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                other.start_pos, other.end_pos,
-                f"Unsupported operator '+' for '{type(self).__name__}' and '{type(other).__name__}'"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    other.start_pos,
+                    other.end_pos,
+                    _unsupported_operator_message(
+                        "+", type(self).__name__, type(other).__name__
+                    ),
+                )
+            )
         if isinstance(other, Float):
             decimal.getcontext().prec = other.prec
-        return Integer(decimal.Decimal(self.value) + decimal.Decimal(other.value)).set_pos(self.start_pos, other.end_pos), None
+        return Integer(
+            decimal.Decimal(self.value) + decimal.Decimal(other.value)
+        ).set_pos(self.start_pos, other.end_pos), None
 
-    def sub_by(self, other) -> tuple:
+    def sub_by(
+        self: Self, other: Any
+    ) -> tuple[BaseDataStructure | None, RuntimeResult | None]:
         if isinstance(other, String):
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                other.start_pos, other.end_pos,
-                f"Unsupported operator '-' for '{type(self).__name__}' and '{type(other).__name__}'"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    other.start_pos,
+                    other.end_pos,
+                    _unsupported_operator_message(
+                        "-", type(self).__name__, type(other).__name__
+                    ),
+                )
+            )
         if isinstance(other, Float):
             decimal.getcontext().prec = other.prec
-        return Integer(decimal.Decimal(self.value) - decimal.Decimal(other.value)).set_pos(self.start_pos, other.end_pos), None
+        return Integer(
+            decimal.Decimal(self.value) - decimal.Decimal(other.value)
+        ).set_pos(self.start_pos, other.end_pos), None
 
-    def mul_by(self, other) -> tuple:
+    def mul_by(
+        self: Self, other: Any
+    ) -> tuple[BaseDataStructure | None, RuntimeResult | None]:
         if isinstance(other, String):
-            return String(int(self.value) * other.value).set_pos(self.start_pos, other.end_pos), None
+            return String(int(self.value) * other.value).set_pos(
+                self.start_pos, other.end_pos
+            ), None
         if isinstance(other, Float):
             decimal.getcontext().prec = other.prec
-        return Integer(decimal.Decimal(self.value) * decimal.Decimal(other.value)).set_pos(self.start_pos, other.end_pos), None
+        return Integer(
+            decimal.Decimal(self.value) * decimal.Decimal(other.value)
+        ).set_pos(self.start_pos, other.end_pos), None
 
-    def div_by(self, other) -> tuple:
+    def div_by(
+        self: Self, other: Any
+    ) -> tuple[BaseDataStructure | None, RuntimeResult | None]:
         if isinstance(other, String):
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                other.start_pos, other.end_pos,
-                f"Unsupported operator '/' for '{type(self).__name__}' and '{type(other).__name__}'"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    other.start_pos,
+                    other.end_pos,
+                    _unsupported_operator_message(
+                        "/", type(self).__name__, type(other).__name__
+                    ),
+                )
+            )
         if decimal.Decimal(other.value) == 0:
-            return None, RuntimeResult().failure(exception.ValueErrorForFC(other.start_pos, other.end_pos,
-                                                   "Divide by zero (disagreed dividend is 0)"))
+            return None, RuntimeResult().failure(
+                exception.ValueErrorForFC(
+                    other.start_pos,
+                    other.end_pos,
+                    "Divide by zero (disagreed dividend is 0)",
+                )
+            )
         if isinstance(other, Float):
             decimal.getcontext().prec = other.prec
-        return Integer(decimal.Decimal(self.value) / decimal.Decimal(other.value)).set_pos(self.start_pos, other.end_pos), None
+        return Integer(
+            decimal.Decimal(self.value) / decimal.Decimal(other.value)
+        ).set_pos(self.start_pos, other.end_pos), None
 
-    def pow_by(self, other) -> tuple:
+    def pow_by(
+        self: Self, other: Any
+    ) -> tuple[BaseDataStructure | None, RuntimeResult | None]:
         if isinstance(other, String):
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                other.start_pos, other.end_pos,
-                f"Unsupported operator '**' for '{type(self).__name__}' and '{type(other).__name__}'"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    other.start_pos,
+                    other.end_pos,
+                    _unsupported_operator_message(
+                        "**", type(self).__name__, type(other).__name__
+                    ),
+                )
+            )
         if isinstance(other, Float):
             decimal.getcontext().prec = other.prec
-        return Integer(decimal.Decimal(self.value) ** decimal.Decimal(other.value)).set_pos(self.start_pos, other.end_pos), None
+        return Integer(
+            decimal.Decimal(self.value) ** decimal.Decimal(other.value)
+        ).set_pos(self.start_pos, other.end_pos), None
 
-    def mod_by(self, other) -> tuple:
+    def mod_by(
+        self: Self, other: Any
+    ) -> tuple[BaseDataStructure | None, RuntimeResult | None]:
         if isinstance(other, String):
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                other.start_pos, other.end_pos,
-                f"Unsupported operator '%' for '{type(self).__name__}' and '{type(other).__name__}'"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    other.start_pos,
+                    other.end_pos,
+                    _unsupported_operator_message(
+                        "%", type(self).__name__, type(other).__name__
+                    ),
+                )
+            )
         if decimal.Decimal(other.value) == 0:
-            return None, RuntimeResult().failure(exception.ValueErrorForFC(other.start_pos, other.end_pos,
-                                                   "Module by zero (disagreed module is 0)"))
+            return None, RuntimeResult().failure(
+                exception.ValueErrorForFC(
+                    other.start_pos,
+                    other.end_pos,
+                    "Module by zero (disagreed module is 0)",
+                )
+            )
         if isinstance(other, Float):
             decimal.getcontext().prec = other.prec
-        return Integer(decimal.Decimal(self.value) % decimal.Decimal(other.value)).set_pos(self.start_pos, other.end_pos), None
+        return Integer(
+            decimal.Decimal(self.value) % decimal.Decimal(other.value)
+        ).set_pos(self.start_pos, other.end_pos), None
 
-    def eq_to(self, other):
-        # 直接比字符串会让 1 == 1.0 为假，两个数字都转成 Decimal 再比
+    def eq_to(self: Self, other: Any) -> Any:
+
         if isinstance(other, Float) or isinstance(other, Integer):
-            return Boolean(decimal.Decimal(self.value) == decimal.Decimal(other.value)).set_pos(self.start_pos, other.end_pos), None
+            return Boolean(
+                decimal.Decimal(self.value) == decimal.Decimal(other.value)
+            ).set_pos(self.start_pos, other.end_pos), None
         return super().eq_to(other)
 
-    def ne_to(self, other):
+    def ne_to(self: Self, other: Any) -> Any:
         if isinstance(other, Float) or isinstance(other, Integer):
-            return Boolean(decimal.Decimal(self.value) != decimal.Decimal(other.value)).set_pos(self.start_pos, other.end_pos), None
+            return Boolean(
+                decimal.Decimal(self.value) != decimal.Decimal(other.value)
+            ).set_pos(self.start_pos, other.end_pos), None
         return super().ne_to(other)
 
-    def gt_to(self, other):
+    def gt_to(self: Self, other: Any) -> Any:
         if isinstance(other, Float) or isinstance(other, Integer):
-            return Boolean(decimal.Decimal(self.value) > decimal.Decimal(other.value)).set_pos(self.start_pos, other.end_pos), None
+            return Boolean(
+                decimal.Decimal(self.value) > decimal.Decimal(other.value)
+            ).set_pos(self.start_pos, other.end_pos), None
         else:
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                other.start_pos, other.end_pos,
-                f"Unsupported operator '>' for '{type(self).__name__}' and '{type(other).__name__}'"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    other.start_pos,
+                    other.end_pos,
+                    _unsupported_operator_message(
+                        ">", type(self).__name__, type(other).__name__
+                    ),
+                )
+            )
 
-    def lt_to(self, other):
+    def lt_to(self: Self, other: Any) -> Any:
         if isinstance(other, Float) or isinstance(other, Integer):
-            return Boolean(decimal.Decimal(self.value) < decimal.Decimal(other.value)).set_pos(self.start_pos, other.end_pos), None
+            return Boolean(
+                decimal.Decimal(self.value) < decimal.Decimal(other.value)
+            ).set_pos(self.start_pos, other.end_pos), None
         else:
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                other.start_pos, other.end_pos,
-                f"Unsupported operator '<' for '{type(self).__name__}' and '{type(other).__name__}'"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    other.start_pos,
+                    other.end_pos,
+                    _unsupported_operator_message(
+                        "<", type(self).__name__, type(other).__name__
+                    ),
+                )
+            )
 
-    def gte_to(self, other):
+    def gte_to(self: Self, other: Any) -> Any:
         if isinstance(other, Float) or isinstance(other, Integer):
-            return Boolean(decimal.Decimal(self.value) >= decimal.Decimal(other.value)).set_pos(self.start_pos, other.end_pos), None
+            return Boolean(
+                decimal.Decimal(self.value) >= decimal.Decimal(other.value)
+            ).set_pos(self.start_pos, other.end_pos), None
         else:
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                other.start_pos, other.end_pos,
-                f"Unsupported operator '>=' for '{type(self).__name__}' and '{type(other).__name__}'"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    other.start_pos,
+                    other.end_pos,
+                    _unsupported_operator_message(
+                        ">=", type(self).__name__, type(other).__name__
+                    ),
+                )
+            )
 
-    def lte_to(self, other):
+    def lte_to(self: Self, other: Any) -> Any:
         if isinstance(other, Float) or isinstance(other, Integer):
-            return Boolean(decimal.Decimal(self.value) <= decimal.Decimal(other.value)).set_pos(self.start_pos, other.end_pos), None
+            return Boolean(
+                decimal.Decimal(self.value) <= decimal.Decimal(other.value)
+            ).set_pos(self.start_pos, other.end_pos), None
         else:
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                other.start_pos, other.end_pos,
-                f"Unsupported operator '<=' for '{type(self).__name__}' and '{type(other).__name__}'"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    other.start_pos,
+                    other.end_pos,
+                    _unsupported_operator_message(
+                        "<=", type(self).__name__, type(other).__name__
+                    ),
+                )
+            )
 
-    def is_true(self):
-        if decimal.Decimal(self.value) == decimal.Decimal("0") or decimal.Decimal(self.value) == decimal.Decimal("0.0"):
+    def is_true(self: Self) -> bool:
+        if decimal.Decimal(self.value) == decimal.Decimal("0") or decimal.Decimal(
+            self.value
+        ) == decimal.Decimal("0.0"):
             return False
         else:
             return True
 
-    def __repr__(self):
+    def __repr__(self: Self) -> str:
         return f"{self.value}"
 
 
 class Float(BaseDataStructure):
     __slots__ = ("value", "prec")
 
-    def __init__(self, value: float | str | decimal.Decimal, prec: int):
+    def __init__(self: Self, value: float | str | decimal.Decimal, prec: int) -> None:
         super().__init__(self)
         self.value = str(value)
         self.prec = prec
@@ -1265,128 +1701,239 @@ class Float(BaseDataStructure):
 
         self.set_pos()
 
-    def set_pos(self, pos_start: token.Position | None = None, pos_end: token.Position | None = None):
+    def set_pos(
+        self: Self,
+        pos_start: token.Position | None = None,
+        pos_end: token.Position | None = None,
+    ) -> Self:
         self.start_pos = pos_start
         self.end_pos = pos_end
         return self
 
-    def _calculate_prec(self, other):
+    def _calculate_prec(self: Self, other: Any) -> None:
         if isinstance(other, Float):
             decimal.getcontext().prec = max(self.prec, other.prec)
         else:
             decimal.getcontext().prec = self.prec
 
-    def add_to(self, other) -> tuple:
+    def add_to(
+        self: Self, other: Any
+    ) -> tuple[BaseDataStructure | None, RuntimeResult | None]:
         if isinstance(other, String):
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                other.start_pos, other.end_pos,
-                f"Unsupported operator '+' for '{type(self).__name__}' and '{type(other).__name__}'"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    other.start_pos,
+                    other.end_pos,
+                    _unsupported_operator_message(
+                        "+", type(self).__name__, type(other).__name__
+                    ),
+                )
+            )
         self._calculate_prec(other)
-        return Integer(decimal.Decimal(self.value) + decimal.Decimal(other.value)).set_pos(self.start_pos, other.end_pos), None
+        return Integer(
+            decimal.Decimal(self.value) + decimal.Decimal(other.value)
+        ).set_pos(self.start_pos, other.end_pos), None
 
-    def sub_by(self, other) -> tuple:
+    def sub_by(
+        self: Self, other: Any
+    ) -> tuple[BaseDataStructure | None, RuntimeResult | None]:
         if isinstance(other, String):
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                other.start_pos, other.end_pos,
-                f"Unsupported operator '-' for '{type(self).__name__}' and '{type(other).__name__}'"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    other.start_pos,
+                    other.end_pos,
+                    _unsupported_operator_message(
+                        "-", type(self).__name__, type(other).__name__
+                    ),
+                )
+            )
         self._calculate_prec(other)
-        return Integer(decimal.Decimal(self.value) - decimal.Decimal(other.value)).set_pos(self.start_pos, other.end_pos), None
+        return Integer(
+            decimal.Decimal(self.value) - decimal.Decimal(other.value)
+        ).set_pos(self.start_pos, other.end_pos), None
 
-    def mul_by(self, other) -> tuple:
+    def mul_by(
+        self: Self, other: Any
+    ) -> tuple[BaseDataStructure | None, RuntimeResult | None]:
         if isinstance(other, String):
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                other.start_pos, other.end_pos,
-                f"Unsupported operator '*' for '{type(self).__name__}' and '{type(other).__name__}'"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    other.start_pos,
+                    other.end_pos,
+                    _unsupported_operator_message(
+                        "*", type(self).__name__, type(other).__name__
+                    ),
+                )
+            )
         self._calculate_prec(other)
-        return Integer(decimal.Decimal(self.value) * decimal.Decimal(other.value)).set_pos(self.start_pos, other.end_pos), None
+        return Integer(
+            decimal.Decimal(self.value) * decimal.Decimal(other.value)
+        ).set_pos(self.start_pos, other.end_pos), None
 
-    def div_by(self, other) -> tuple:
+    def div_by(
+        self: Self, other: Any
+    ) -> tuple[BaseDataStructure | None, RuntimeResult | None]:
         if isinstance(other, String):
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                other.start_pos, other.end_pos,
-                f"Unsupported operator '/' for '{type(self).__name__}' and '{type(other).__name__}'"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    other.start_pos,
+                    other.end_pos,
+                    _unsupported_operator_message(
+                        "/", type(self).__name__, type(other).__name__
+                    ),
+                )
+            )
         if decimal.Decimal(other.value) == 0:
-            return None, RuntimeResult().failure(exception.ValueErrorForFC(other.start_pos, other.end_pos,
-                                                   "Divide by zero (disagreed dividend is 0)"))
+            return None, RuntimeResult().failure(
+                exception.ValueErrorForFC(
+                    other.start_pos,
+                    other.end_pos,
+                    "Divide by zero (disagreed dividend is 0)",
+                )
+            )
         self._calculate_prec(other)
-        return Integer(decimal.Decimal(self.value) / decimal.Decimal(other.value)).set_pos(self.start_pos, other.end_pos), None
+        return Integer(
+            decimal.Decimal(self.value) / decimal.Decimal(other.value)
+        ).set_pos(self.start_pos, other.end_pos), None
 
-    def pow_by(self, other) -> tuple:
+    def pow_by(
+        self: Self, other: Any
+    ) -> tuple[BaseDataStructure | None, RuntimeResult | None]:
         if isinstance(other, String):
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                other.start_pos, other.end_pos,
-                f"Unsupported operator '**' for '{type(self).__name__}' and '{type(other).__name__}'"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    other.start_pos,
+                    other.end_pos,
+                    _unsupported_operator_message(
+                        "**", type(self).__name__, type(other).__name__
+                    ),
+                )
+            )
         self._calculate_prec(other)
-        return Integer(decimal.Decimal(self.value) ** decimal.Decimal(other.value)).set_pos(self.start_pos, other.end_pos), None
+        return Integer(
+            decimal.Decimal(self.value) ** decimal.Decimal(other.value)
+        ).set_pos(self.start_pos, other.end_pos), None
 
-    def mod_by(self, other) -> tuple:
+    def mod_by(
+        self: Self, other: Any
+    ) -> tuple[BaseDataStructure | None, RuntimeResult | None]:
         if isinstance(other, String):
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                other.start_pos, other.end_pos,
-                f"Unsupported operator '%' for '{type(self).__name__}' and '{type(other).__name__}'"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    other.start_pos,
+                    other.end_pos,
+                    _unsupported_operator_message(
+                        "%", type(self).__name__, type(other).__name__
+                    ),
+                )
+            )
         if decimal.Decimal(other.value) == 0:
-            return None, RuntimeResult().failure(exception.ValueErrorForFC(other.start_pos, other.end_pos,
-                                                   "Module by zero (disagreed module is 0)"))
+            return None, RuntimeResult().failure(
+                exception.ValueErrorForFC(
+                    other.start_pos,
+                    other.end_pos,
+                    "Module by zero (disagreed module is 0)",
+                )
+            )
         self._calculate_prec(other)
-        return Integer(decimal.Decimal(self.value) % decimal.Decimal(other.value)).set_pos(self.start_pos, other.end_pos), None
+        return Integer(
+            decimal.Decimal(self.value) % decimal.Decimal(other.value)
+        ).set_pos(self.start_pos, other.end_pos), None
 
-    def eq_to(self, other):
+    def eq_to(self: Self, other: Any) -> Any:
         if isinstance(other, Float) or isinstance(other, Integer):
-            return Boolean(decimal.Decimal(self.value) == decimal.Decimal(other.value)).set_pos(self.start_pos, other.end_pos), None
+            return Boolean(
+                decimal.Decimal(self.value) == decimal.Decimal(other.value)
+            ).set_pos(self.start_pos, other.end_pos), None
         return super().eq_to(other)
 
-    def ne_to(self, other):
+    def ne_to(self: Self, other: Any) -> Any:
         if isinstance(other, Float) or isinstance(other, Integer):
-            return Boolean(decimal.Decimal(self.value) != decimal.Decimal(other.value)).set_pos(self.start_pos, other.end_pos), None
+            return Boolean(
+                decimal.Decimal(self.value) != decimal.Decimal(other.value)
+            ).set_pos(self.start_pos, other.end_pos), None
         return super().ne_to(other)
 
-    def gt_to(self, other):
+    def gt_to(self: Self, other: Any) -> Any:
         if isinstance(other, Float) or isinstance(other, Integer):
-            return Boolean(decimal.Decimal(self.value) > decimal.Decimal(other.value)).set_pos(self.start_pos, other.end_pos), None
+            return Boolean(
+                decimal.Decimal(self.value) > decimal.Decimal(other.value)
+            ).set_pos(self.start_pos, other.end_pos), None
         else:
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                other.start_pos, other.end_pos,
-                f"Unsupported operator '>' for '{type(self).__name__}' and '{type(other).__name__}'"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    other.start_pos,
+                    other.end_pos,
+                    _unsupported_operator_message(
+                        ">", type(self).__name__, type(other).__name__
+                    ),
+                )
+            )
 
-    def gte_to(self, other):
+    def gte_to(self: Self, other: Any) -> Any:
         if isinstance(other, Float) or isinstance(other, Integer):
-            return Boolean(decimal.Decimal(self.value) >= decimal.Decimal(other.value)).set_pos(self.start_pos, other.end_pos), None
+            return Boolean(
+                decimal.Decimal(self.value) >= decimal.Decimal(other.value)
+            ).set_pos(self.start_pos, other.end_pos), None
         else:
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                other.start_pos, other.end_pos,
-                f"Unsupported operator '>=' for '{type(self).__name__}' and '{type(other).__name__}'"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    other.start_pos,
+                    other.end_pos,
+                    _unsupported_operator_message(
+                        ">=", type(self).__name__, type(other).__name__
+                    ),
+                )
+            )
 
-    def lt_to(self, other):
+    def lt_to(self: Self, other: Any) -> Any:
         if isinstance(other, Float) or isinstance(other, Integer):
-            return Boolean(decimal.Decimal(self.value) < decimal.Decimal(other.value)).set_pos(self.start_pos, other.end_pos), None
+            return Boolean(
+                decimal.Decimal(self.value) < decimal.Decimal(other.value)
+            ).set_pos(self.start_pos, other.end_pos), None
         else:
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                other.start_pos, other.end_pos,
-                f"Unsupported operator '<' for '{type(self).__name__}' and '{type(other).__name__}'"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    other.start_pos,
+                    other.end_pos,
+                    _unsupported_operator_message(
+                        "<", type(self).__name__, type(other).__name__
+                    ),
+                )
+            )
 
-    def lte_to(self, other):
+    def lte_to(self: Self, other: Any) -> Any:
         if isinstance(other, Float) or isinstance(other, Integer):
-            return Boolean(decimal.Decimal(self.value) <= decimal.Decimal(other.value)).set_pos(self.start_pos, other.end_pos), None
+            return Boolean(
+                decimal.Decimal(self.value) <= decimal.Decimal(other.value)
+            ).set_pos(self.start_pos, other.end_pos), None
         else:
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                other.start_pos, other.end_pos,
-                f"Unsupported operator '<=' for '{type(self).__name__}' and '{type(other).__name__}'"
-            ))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    other.start_pos,
+                    other.end_pos,
+                    _unsupported_operator_message(
+                        "<=", type(self).__name__, type(other).__name__
+                    ),
+                )
+            )
 
-    def is_true(self):
-        if decimal.Decimal(self.value) == decimal.Decimal("0") or decimal.Decimal(self.value) == decimal.Decimal("0.0"):
+    def is_true(self: Self) -> bool:
+        if decimal.Decimal(self.value) == decimal.Decimal("0") or decimal.Decimal(
+            self.value
+        ) == decimal.Decimal("0.0"):
             return False
         else:
             return True
 
-    def __repr__(self):
+    def __repr__(self: Self) -> str:
         return f"{self.value}"
 
 
 class MemoryBlock:
     __slots__ = ("cells", "base")
 
-    def __init__(self, cells, base):
+    def __init__(self: Self, cells: Any, base: Any) -> None:
         self.cells = cells
         self.base = base
 
@@ -1394,138 +1941,190 @@ class MemoryBlock:
 class VariableLocation:
     __slots__ = ("symbol", "name")
 
-    def __init__(self, symbol, name):
+    def __init__(self: Self, symbol: Any, name: Any) -> None:
         self.symbol = symbol
         self.name = name
 
-    def read(self):
+    def read(self: Self) -> Any:
         return self.symbol.symbol_table[self.name]
 
-    def write(self, value):
+    def write(self: Self, value: Any) -> None:
         self.symbol.set(self.name, value)
 
-    def __eq__(self, other):
-        return isinstance(other, VariableLocation) and self.symbol is other.symbol and self.name == other.name
+    def __eq__(self: Self, other: Any) -> Any:
+        return (
+            isinstance(other, VariableLocation)
+            and self.symbol is other.symbol
+            and self.name == other.name
+        )
 
-    def __hash__(self):
+    def __hash__(self: Self) -> Any:
         return hash((id(self.symbol), self.name))
 
-    def __repr__(self):
+    def __repr__(self: Self) -> str:
         return f"to '{self.name}'"
 
 
 class MemoryLocation:
     __slots__ = ("block", "index")
 
-    def __init__(self, block, index):
+    def __init__(self: Self, block: Any, index: Any) -> None:
         self.block = block
         self.index = index
 
-    def read(self):
+    def read(self: Self) -> Any:
         return self.block.cells[self.index]
 
-    def write(self, value):
+    def write(self: Self, value: Any) -> None:
         self.block.cells[self.index] = value
 
-    def __eq__(self, other):
-        return isinstance(other, MemoryLocation) and self.block is other.block and self.index == other.index
+    def __eq__(self: Self, other: Any) -> Any:
+        return (
+            isinstance(other, MemoryLocation)
+            and self.block is other.block
+            and self.index == other.index
+        )
 
-    def __hash__(self):
+    def __hash__(self: Self) -> Any:
         return hash((id(self.block), self.index))
 
-    def __repr__(self):
+    def __repr__(self: Self) -> str:
         return str(self.block.base + self.index)
 
 
 class Pointer(BaseDataStructure):
     __slots__ = ("location", "value")
 
-    def __init__(self, location):
+    def __init__(self: Self, location: Any) -> None:
         super().__init__(self)
         self.location = location
         self.value = f"<pointer {location!r}>"
         self.start_pos = self.end_pos = None
 
-    def is_true(self):
+    def is_true(self: Self) -> bool:
         return True
 
-    def add_to(self, other) -> tuple:
+    def add_to(
+        self: Self, other: Any
+    ) -> tuple[BaseDataStructure | None, RuntimeResult | None]:
         if not isinstance(other, Integer):
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                self.start_pos, other.end_pos,
-                f"Unsupported operator '+' for 'Pointer' and '{type(other).__name__}'"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    self.start_pos,
+                    other.end_pos,
+                    _unsupported_operator_message("+", "Pointer", type(other).__name__),
+                )
+            )
         if not isinstance(self.location, MemoryLocation):
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                self.start_pos, other.end_pos,
-                "A pointer to a variable can not be moved"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    self.start_pos,
+                    other.end_pos,
+                    "A pointer to a variable can not be moved",
+                )
+            )
 
         try:
             index = self.location.index + int(other.value)
         except ValueError:
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                self.start_pos, other.end_pos,
-                "A pointer can only move by an integer"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    self.start_pos,
+                    other.end_pos,
+                    "A pointer can only move by an integer",
+                )
+            )
 
         if not 0 <= index < len(self.location.block.cells):
-            return None, RuntimeResult().failure(exception.ValueErrorForFC(
-                self.start_pos, other.end_pos,
-                "Pointer is out of range"))
+            return None, RuntimeResult().failure(
+                exception.ValueErrorForFC(
+                    self.start_pos, other.end_pos, "Pointer is out of range"
+                )
+            )
 
-        return Pointer(MemoryLocation(self.location.block, index)).set_pos(self.start_pos, other.end_pos), None
+        return Pointer(MemoryLocation(self.location.block, index)).set_pos(
+            self.start_pos, other.end_pos
+        ), None
 
-    def sub_by(self, other) -> tuple:
+    def sub_by(
+        self: Self, other: Any
+    ) -> tuple[BaseDataStructure | None, RuntimeResult | None]:
         if not isinstance(other, Integer):
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                self.start_pos, other.end_pos,
-                f"Unsupported operator '-' for 'Pointer' and '{type(other).__name__}'"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    self.start_pos,
+                    other.end_pos,
+                    _unsupported_operator_message("-", "Pointer", type(other).__name__),
+                )
+            )
         try:
             delta = int(other.value)
         except ValueError:
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                self.start_pos, other.end_pos,
-                "A pointer can only move by an integer"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    self.start_pos,
+                    other.end_pos,
+                    "A pointer can only move by an integer",
+                )
+            )
 
         if not isinstance(self.location, MemoryLocation):
-            return None, RuntimeResult().failure(exception.TypeErrorForFC(
-                self.start_pos, other.end_pos,
-                "A pointer to a variable can not be moved"))
+            return None, RuntimeResult().failure(
+                exception.TypeErrorForFC(
+                    self.start_pos,
+                    other.end_pos,
+                    "A pointer to a variable can not be moved",
+                )
+            )
 
         index = self.location.index - delta
         if not 0 <= index < len(self.location.block.cells):
-            return None, RuntimeResult().failure(exception.ValueErrorForFC(
-                self.start_pos, other.end_pos,
-                "Pointer is out of range"))
+            return None, RuntimeResult().failure(
+                exception.ValueErrorForFC(
+                    self.start_pos, other.end_pos, "Pointer is out of range"
+                )
+            )
 
-        return Pointer(MemoryLocation(self.location.block, index)).set_pos(self.start_pos, other.end_pos), None
+        return Pointer(MemoryLocation(self.location.block, index)).set_pos(
+            self.start_pos, other.end_pos
+        ), None
 
-    def eq_to(self, other):
+    def eq_to(self: Self, other: Any) -> Any:
         equal = isinstance(other, Pointer) and self.location == other.location
         return Boolean(equal).set_pos(self.start_pos, other.end_pos), None
 
-    def ne_to(self, other):
+    def ne_to(self: Self, other: Any) -> Any:
         equal = isinstance(other, Pointer) and self.location == other.location
         return Boolean(not equal).set_pos(self.start_pos, other.end_pos), None
 
-    def __repr__(self):
+    def __repr__(self: Self) -> str:
         return self.value
 
 
 class Interpreter:
     owner_class = None
-    # 0 普通，-1 调试（or else!），>=2 敬语优化
+
     politeness = 0
-    # 本次运行是否启用礼貌优化；默认关闭
+
     politeness_enabled = False
-    # 当前正在执行的礼貌语句档位；调试档要能传进被调函数
+
     active_politeness = 0
-    # 节点类型到 visit_* 函数的缓存，避免每个节点都拼字符串再 getattr
+
     _visitors = {}
 
-    def visit(self, node, symbol: SymbolTable, support_chinese: bool, father_call: BaseDataStructure | None):
+    def visit(
+        self: Self,
+        node: Any,
+        symbol: SymbolTable,
+        support_chinese: bool,
+        father_call: BaseDataStructure | None,
+    ) -> Any:
         node_type = type(node)
         method = self._visitors.get(node_type)
         if method is None:
-            method = getattr(type(self), f"visit_{node_type.__name__}", type(self).no_visit_node)
+            method = getattr(
+                type(self), f"visit_{node_type.__name__}", type(self).no_visit_node
+            )
             self._visitors[node_type] = method
         try:
             return method(self, node, symbol, support_chinese, father_call)
@@ -1535,21 +2134,26 @@ class Interpreter:
             raise
         except decimal.Overflow:
             raise exception.OverflowErrorForFC(
-                node.pos_start, node.pos_end,
-                "Number too large to calculate")
+                node.pos_start, node.pos_end, "Number too large to calculate"
+            )
         except Exception as e:
             raise exception.ProgramInternalBugErrorForFC(
-                node.pos_start, node.pos_end,
-                f"Program when interpreting raised an error: \033[1;32;40m{type(e).__name__}: {e}\033[0m\n\n"
-                f"\033[35mHere is details\033[0m: \n\033[91m{traceback.format_exc()}\033[0m\n"
+                node.pos_start,
+                node.pos_end,
+                f"Program when interpreting raised an error: "
+                f"\033[1;32;40m{type(e).__name__}: {e}\033[0m\n\n"
+                f"\033[35mHere is details\033[0m: \n"
+                f"\033[91m{traceback.format_exc()}\033[0m\n"
                 f"\033[35mNoticeWarning\033[0m: "
-                f"\033[93mThis error meant that your code might be right, but language you using cores raised an error.\033[0m")
+                f"\033[93mThis error meant that your code might be right, "
+                f"but language you using cores raised an error.\033[0m",
+            )
 
-    def no_visit_node(self, node, *_):
+    def no_visit_node(self: Self, node: Any, *_: Any) -> None:
         raise Exception(f"No visit_{type(node).__name__} method include in Interpreter")
 
-    def can_touch_private(self, instance):
-        # 下划线开头的成员只给同一条继承链上的类用
+    def can_touch_private(self: Self, instance: Any) -> bool:
+
         if self.owner_class is None:
             return False
 
@@ -1566,25 +2170,32 @@ class Interpreter:
             group = group.parent
         return False
 
-    # 语法
-    def visit_VarAssignNode(self, node, symbol, support_chinese, father_call):
-        evaluated_value = self.visit(node.var_value_node, symbol, support_chinese, father_call)
+    def visit_VarAssignNode(
+        self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
+    ) -> Any:
+        evaluated_value = self.visit(
+            node.var_value_node, symbol, support_chinese, father_call
+        )
         if isinstance(evaluated_value, BaseNullCallBackButValue):
             evaluated_value = evaluated_value.copy_value
 
         if node.is_reassignment and symbol.get(node.var_name_token.value) is None:
-            raise exception.NameErrorForFC(node.var_name_token.pos_start, node.var_name_token.pos_end,
-                                           f"'{node.var_name_token.value}' is not defined")
+            raise exception.NameErrorForFC(
+                node.var_name_token.pos_start,
+                node.var_name_token.pos_end,
+                f"'{node.var_name_token.value}' is not defined",
+            )
 
         symbol.set(node.var_name_token.value, evaluated_value)
         return BaseNullCallBackButValue(evaluated_value)
 
-    def visit_VarAccessNode(self, node, symbol, support_chinese, father_call):
+    def visit_VarAccessNode(
+        self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
+    ) -> Any:
         before_node = node
         if father_call is not None:
             node = father_call
 
-        # 热路径，查找内联，省掉 SymbolTable.get 的递归
         name = node.var_name_token.value
         table = symbol
         while table is not None:
@@ -1593,35 +2204,52 @@ class Interpreter:
                 return symbol_value
             table = table.parent
 
-        raise exception.NameErrorForFC(before_node.var_name_token.pos_start, before_node.var_name_token.pos_end,
-                                       f"'{name}' is not defined")
+        raise exception.NameErrorForFC(
+            before_node.var_name_token.pos_start,
+            before_node.var_name_token.pos_end,
+            f"'{name}' is not defined",
+        )
 
-    def visit_AddressNode(self, node, symbol, support_chinese, father_call):
+    def visit_AddressNode(
+        self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
+    ) -> Any:
         name = node.var_access_node.var_name_token.value
         table = symbol
         while table is not None:
             if name in table.symbol_table:
-                return Pointer(VariableLocation(table, name)).set_pos(node.pos_start, node.pos_end)
+                return Pointer(VariableLocation(table, name)).set_pos(
+                    node.pos_start, node.pos_end
+                )
             table = table.parent
 
         raise exception.NameErrorForFC(
-            node.var_access_node.pos_start, node.var_access_node.pos_end,
-            f"'{name}' is not defined")
+            node.var_access_node.pos_start,
+            node.var_access_node.pos_end,
+            f"'{name}' is not defined",
+        )
 
-    def visit_DerefNode(self, node, symbol, support_chinese, father_call):
+    def visit_DerefNode(
+        self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
+    ) -> Any:
         pointer = self.visit(node.pointer_node, symbol, support_chinese, father_call)
         if not isinstance(pointer, Pointer):
             raise exception.TypeErrorForFC(
-                node.pos_start, node.pos_end,
-                f"The value is not a pointer, it is '{type(pointer).__name__}'")
+                node.pos_start,
+                node.pos_end,
+                f"The value is not a pointer, it is '{type(pointer).__name__}'",
+            )
         return pointer.location.read().set_pos(node.pos_start, node.pos_end)
 
-    def visit_PointerAssignNode(self, node, symbol, support_chinese, father_call):
+    def visit_PointerAssignNode(
+        self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
+    ) -> Any:
         pointer = self.visit(node.pointer_node, symbol, support_chinese, father_call)
         if not isinstance(pointer, Pointer):
             raise exception.TypeErrorForFC(
-                node.pos_start, node.pos_end,
-                f"The value is not a pointer, it is '{type(pointer).__name__}'")
+                node.pos_start,
+                node.pos_end,
+                f"The value is not a pointer, it is '{type(pointer).__name__}'",
+            )
 
         value = self.visit(node.value_node, symbol, support_chinese, father_call)
         if isinstance(value, BaseNullCallBackButValue):
@@ -1631,7 +2259,7 @@ class Interpreter:
         return BaseNullCallBackButValue(value)
 
     @staticmethod
-    def locate_module(package, quote_file):
+    def locate_module(package: Any, quote_file: Any) -> Any:
         suffix = os.path.splitext(package)[1].lower()
         if suffix in (".eps", ".epsc"):
             names = [package]
@@ -1655,7 +2283,6 @@ class Interpreter:
                 if os.path.isfile(candidate):
                     return candidate, tried
 
-        # 本地没找到才去内置库，同名文件可以盖掉内置库
         library = libs.locate(package)
         if library is not None:
             return library, tried
@@ -1664,50 +2291,69 @@ class Interpreter:
         return None, tried
 
     @staticmethod
-    def bind_imported_names(node, symbol, module_symbol, module_name):
+    def bind_imported_names(
+        node: Any, symbol: Any, module_symbol: Any, module_name: Any
+    ) -> None:
         for name_token, alias_token in node.module_names:
             value = module_symbol.symbol_table.get(name_token.value)
             if value is None:
                 raise exception.NameErrorForFC(
-                    name_token.pos_start, name_token.pos_end,
-                    f"'{name_token.value}' is not defined in module '{module_name}'")
+                    name_token.pos_start,
+                    name_token.pos_end,
+                    f"'{name_token.value}' is not defined in module '{module_name}'",
+                )
             symbol.set((alias_token or name_token).value, value)
 
-    def visit_ImportNode(self, node, symbol, support_chinese, father_call):
-        path, tried = self.locate_module(node.package_token.value, node.pos_start.quote_file)
+    def visit_ImportNode(
+        self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
+    ) -> Any:
+        path, tried = self.locate_module(
+            node.package_token.value, node.pos_start.quote_file
+        )
         if path is None:
             raise exception.FileNotFoundErrorForFC(
-                node.package_token.pos_start, node.package_token.pos_end,
+                node.package_token.pos_start,
+                node.package_token.pos_end,
                 f"Module '{node.package_token.value}' does not exist, tried "
-                + ", ".join(f"'{item}'" for item in tried))
+                + ", ".join(f"'{item}'" for item in tried),
+            )
 
         module_name = os.path.splitext(os.path.basename(path))[0]
 
         if path.lower().endswith(".py"):
-            # bridge 反过来要用解释器的值类型，放到调用时导入才不会循环
             from .. import bridge
+
             try:
                 module_symbol = bridge.load_library(path, symbol)
             except Exception as error:
                 raise exception.RuntimeErrorForFC(
-                    node.pos_start, node.pos_end,
+                    node.pos_start,
+                    node.pos_end,
                     f"Failed to load library '{module_name}'\n\n"
-                    f"\033[35mBecause\033[0m: \033[91m\n{type(error).__name__}: {error}\033[0m")
+                    f"\033[35mBecause\033[0m: \033[91m\n"
+                    f"{type(error).__name__}: {error}\033[0m",
+                )
         else:
             support_chinese_module = path.lower().endswith(".epsc")
-            key, (parse_error, ast_node) = compile_file(path, support_chinese_module, module_name)
+            key, (parse_error, ast_node) = compile_file(
+                path, support_chinese_module, module_name
+            )
             if key in IMPORT_STACK:
                 raise exception.RuntimeErrorForFC(
-                    node.pos_start, node.pos_end,
-                    f"Circular import of module '{module_name}'")
+                    node.pos_start,
+                    node.pos_end,
+                    f"Circular import of module '{module_name}'",
+                )
 
             if parse_error is not None:
                 raise exception.RuntimeErrorForFC(
-                    node.pos_start, node.pos_end,
+                    node.pos_start,
+                    node.pos_end,
                     f"Failed to import module '{module_name}'\n\n"
-                    f"\033[35mBecause\033[0m: \033[91m\n{parse_error.as_string()}\033[0m")
+                    f"\033[35mBecause\033[0m: \033[91m\n"
+                    f"{parse_error.as_string()}\033[0m",
+                )
 
-            # 模块表挂在当前作用域下面，和 run 一样能读导入方的名字，自己声明的名字留在表里
             module_symbol = SymbolTable(symbol, is_module=True)
             IMPORT_STACK.append(key)
             try:
@@ -1715,21 +2361,28 @@ class Interpreter:
                     try:
                         module_interpreter = Interpreter()
                         module_interpreter.politeness_enabled = self.politeness_enabled
-                        module_interpreter.visit(ast_node, module_symbol, support_chinese_module, None)
+                        module_interpreter.visit(
+                            ast_node, module_symbol, support_chinese_module, None
+                        )
                     except (ReturnSignal, BreakSignal, ContinueSignal):
                         pass
                     except exception.BaseExceptionForFC as failure:
                         raise exception.RuntimeErrorForFC(
-                            node.pos_start, node.pos_end,
+                            node.pos_start,
+                            node.pos_end,
                             f"Failed to import module '{module_name}'\n\n"
-                            f"\033[35mBecause\033[0m: \033[91m\n{failure.as_string()}\033[0m")
+                            f"\033[35mBecause\033[0m: \033[91m\n"
+                            f"{failure.as_string()}\033[0m",
+                        )
             finally:
                 IMPORT_STACK.pop()
 
         self.bind_imported_names(node, symbol, module_symbol, module_name)
         return BaseNullCallBackButValue(None)
 
-    def visit_PolitenessNode(self, node, symbol, support_chinese, father_call):
+    def visit_PolitenessNode(
+        self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
+    ) -> Any:
         if not self.politeness_enabled:
             return self.visit(node.statement, symbol, support_chinese, father_call)
 
@@ -1746,7 +2399,9 @@ class Interpreter:
             self.politeness = previous
             Interpreter.active_politeness = previous_active
 
-    def visit_IfNode(self, node, symbol, support_chinese, father_call):
+    def visit_IfNode(
+        self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
+    ) -> Any:
         for condition, expression, should_return_null in node.cases:
             if self.visit(condition, symbol, support_chinese, father_call).is_true():
                 value = self.visit(expression, symbol, support_chinese, father_call)
@@ -1759,29 +2414,47 @@ class Interpreter:
 
         return BaseNullCallBackButValue(None)
 
-    def visit_FunctionDefineNode(self, node, symbol, support_chinese, father_call):
+    def visit_FunctionDefineNode(
+        self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
+    ) -> Any:
         func_name = node.var_name_token.value if node.var_name_token else None
         body_node = node.body_node
         arg_names = [arg_name.value for arg_name in node.arg_name_tokens]
-        memoize, cache_signature = self.analyze_memoizable_function(func_name, arg_names, body_node)
-        func_value = Function(func_name, body_node, arg_names, support_chinese, father_call,
-                              symbol if symbol.is_module else None, self.politeness, self.politeness_enabled,
-                              memoize, cache_signature
-                              ).set_pos(node.pos_start, node.pos_end)
+        memoize, cache_signature = self.analyze_memoizable_function(
+            func_name, arg_names, body_node
+        )
+        func_value = Function(
+            func_name,
+            body_node,
+            arg_names,
+            support_chinese,
+            father_call,
+            symbol if symbol.is_module else None,
+            self.politeness,
+            self.politeness_enabled,
+            memoize,
+            cache_signature,
+        ).set_pos(node.pos_start, node.pos_end)
 
         if node.var_name_token:
             symbol.set(func_name, func_value)
 
         return func_value
 
-    def visit_ClassDefineNode(self, node, symbol, support_chinese, father_call):
+    def visit_ClassDefineNode(
+        self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
+    ) -> Any:
         parent = None
         if node.parent_node is not None:
-            parent_value = self.visit(node.parent_node, symbol, support_chinese, father_call)
+            parent_value = self.visit(
+                node.parent_node, symbol, support_chinese, father_call
+            )
             if not isinstance(parent_value, Class):
                 raise exception.TypeErrorForFC(
-                    node.parent_node.pos_start, node.parent_node.pos_end,
-                    f"Can not inherit from '{type(parent_value).__name__}'")
+                    node.parent_node.pos_start,
+                    node.parent_node.pos_end,
+                    f"Can not inherit from '{type(parent_value).__name__}'",
+                )
             parent = parent_value
 
         methods = {}
@@ -1791,12 +2464,19 @@ class Interpreter:
             method_name = method_node.var_name_token.value
             method_args = [arg_name.value for arg_name in method_node.arg_name_tokens]
             memoize, cache_signature = self.analyze_memoizable_function(
-                method_name, method_args, method_node.body_node)
+                method_name, method_args, method_node.body_node
+            )
             function = Function(
-                method_name, method_node.body_node,
+                method_name,
+                method_node.body_node,
                 method_args,
-                support_chinese, father_call, symbol if symbol.is_module else None,
-                self.politeness, self.politeness_enabled, memoize, cache_signature
+                support_chinese,
+                father_call,
+                symbol if symbol.is_module else None,
+                self.politeness,
+                self.politeness_enabled,
+                memoize,
+                cache_signature,
             ).set_pos(method_node.pos_start, method_node.pos_end)
 
             if modifier == "static":
@@ -1807,48 +2487,65 @@ class Interpreter:
                     abstract_names.add(method_name)
 
         class_name = node.class_name_token.value
-        class_value = Class(class_name, methods, parent, statics, abstract_names
-                            ).set_pos(node.pos_start, node.pos_end)
+        class_value = Class(
+            class_name, methods, parent, statics, abstract_names
+        ).set_pos(node.pos_start, node.pos_end)
         symbol.set(class_name, class_value)
 
         return class_value
 
-    def visit_AttributeAssignNode(self, node, symbol, support_chinese, father_call):
+    def visit_AttributeAssignNode(
+        self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
+    ) -> Any:
         owner = self.visit(node.object_node, symbol, support_chinese, father_call)
         if not isinstance(owner, ClassInstance):
             raise exception.TypeErrorForFC(
-                node.pos_start, node.pos_end,
-                f"Can not set attribute on '{type(owner).__name__}'")
+                node.pos_start,
+                node.pos_end,
+                f"Can not set attribute on '{type(owner).__name__}'",
+            )
 
         attribute_name = node.attribute_name_token.value
         if attribute_name.startswith("_") and not self.can_touch_private(owner):
             raise exception.NameErrorForFC(
-                node.pos_start, node.pos_end,
-                f"'{attribute_name}' is private to '{owner.group.name}'")
+                node.pos_start,
+                node.pos_end,
+                f"'{attribute_name}' is private to '{owner.group.name}'",
+            )
 
-        evaluated_value = self.visit(node.value_node, symbol, support_chinese, father_call)
+        evaluated_value = self.visit(
+            node.value_node, symbol, support_chinese, father_call
+        )
         if isinstance(evaluated_value, BaseNullCallBackButValue):
             evaluated_value = evaluated_value.copy_value
 
         owner.fields[attribute_name] = evaluated_value
         return BaseNullCallBackButValue(evaluated_value)
 
-    def call_value_method(self, owner, call_node, symbol, support_chinese):
+    def call_value_method(
+        self: Self, owner: Any, call_node: Any, symbol: Any, support_chinese: Any
+    ) -> Any:
         method_name = call_node.node_to_call.var_name_token.value
-        args = [self.visit(arg_node, symbol, support_chinese, None)
-                for arg_node in call_node.arg_nodes]
+        args = [
+            self.visit(arg_node, symbol, support_chinese, None)
+            for arg_node in call_node.arg_nodes
+        ]
 
         if isinstance(owner, ClassInstance):
             owner_group, method = owner.group.find_method(method_name)
             if method is None:
                 raise exception.NameErrorForFC(
-                    call_node.node_to_call.pos_start, call_node.node_to_call.pos_end,
-                    f"Method '{method_name}' is not defined in '{owner.group.name}'")
+                    call_node.node_to_call.pos_start,
+                    call_node.node_to_call.pos_end,
+                    f"Method '{method_name}' is not defined in '{owner.group.name}'",
+                )
 
             if method_name.startswith("_") and not self.can_touch_private(owner):
                 raise exception.NameErrorForFC(
-                    call_node.node_to_call.pos_start, call_node.node_to_call.pos_end,
-                    f"Method '{method_name}' is private to '{owner.group.name}'")
+                    call_node.node_to_call.pos_start,
+                    call_node.node_to_call.pos_end,
+                    f"Method '{method_name}' is private to '{owner.group.name}'",
+                )
 
             return method.execute_method(args, symbol, owner, owner_group)
 
@@ -1857,48 +2554,69 @@ class Interpreter:
             if static is None:
                 if owner.find_method(method_name)[1] is not None:
                     raise exception.TypeErrorForFC(
-                        call_node.node_to_call.pos_start, call_node.node_to_call.pos_end,
-                        f"'{method_name}' is an instance method of '{owner.name}', call it on an instance")
+                        call_node.node_to_call.pos_start,
+                        call_node.node_to_call.pos_end,
+                        f"'{method_name}' is an instance method of '{owner.name}', "
+                        "call it on an instance",
+                    )
                 raise exception.NameErrorForFC(
-                    call_node.node_to_call.pos_start, call_node.node_to_call.pos_end,
-                    f"Static method '{method_name}' is not defined in '{owner.name}'")
+                    call_node.node_to_call.pos_start,
+                    call_node.node_to_call.pos_end,
+                    f"Static method '{method_name}' is not defined in '{owner.name}'",
+                )
 
             return static.execute_method(args, symbol, None)
 
         if isinstance(owner, SuperProxy):
-            owner_group, method = owner.group.find_method(method_name) if owner.group is not None else (None, None)
+            owner_group, method = (
+                owner.group.find_method(method_name)
+                if owner.group is not None
+                else (None, None)
+            )
             if method is None:
                 raise exception.NameErrorForFC(
-                    call_node.node_to_call.pos_start, call_node.node_to_call.pos_end,
-                    f"Method '{method_name}' is not defined in the parent of '{owner.instance.group.name}'")
+                    call_node.node_to_call.pos_start,
+                    call_node.node_to_call.pos_end,
+                    f"Method '{method_name}' is not defined in the parent of "
+                    f"'{owner.instance.group.name}'",
+                )
 
             return method.execute_method(args, symbol, owner.instance, owner_group)
 
         if isinstance(owner, Dict):
-            return owner.call_method(method_name, args,
-                                     call_node.node_to_call.pos_start, call_node.node_to_call.pos_end)
+            return owner.call_method(
+                method_name,
+                args,
+                call_node.node_to_call.pos_start,
+                call_node.node_to_call.pos_end,
+            )
 
-        # Python 对象自己负责参数和返回值转换
         if hasattr(owner, "call_attribute"):
-            return owner.call_attribute(method_name, args, call_node.pos_start, call_node.pos_end)
+            return owner.call_attribute(
+                method_name, args, call_node.pos_start, call_node.pos_end
+            )
 
         if not hasattr(owner, method_name):
             raise exception.NameErrorForFC(
-                call_node.node_to_call.pos_start, call_node.node_to_call.pos_end,
-                f"Method '{method_name}' is not defined.")
+                call_node.node_to_call.pos_start,
+                call_node.node_to_call.pos_end,
+                f"Method '{method_name}' is not defined.",
+            )
 
         method = getattr(owner, method_name)
         try:
             return method(*args)
         except TypeError:
-            # 这些方法没有参数表，只能靠异常判断个数不对
             raise exception.TypeErrorForFC(
-                call_node.pos_start, call_node.pos_end,
-                f"Method '{method_name}' does not take {len(args)} arg(s)"
+                call_node.pos_start,
+                call_node.pos_end,
+                f"Method '{method_name}' does not take {len(args)} arg(s)",
             )
 
-    def visit_ClassCallNode(self, node, symbol, support_chinese, father_call):
-        # 点号左边先算出一个值，后面每段都在这个值上继续取，链式调用才连得起来
+    def visit_ClassCallNode(
+        self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
+    ) -> Any:
+
         owner = self.visit(node.father_token_call, symbol, support_chinese, father_call)
 
         for child_node in node.child_nodes:
@@ -1907,72 +2625,99 @@ class Interpreter:
                     field_name = child_node.var_name_token.value
                     if field_name not in owner.fields:
                         raise exception.NameErrorForFC(
-                            child_node.pos_start, child_node.pos_end,
-                            f"'{field_name}' is not defined in '{owner.group.name}'")
+                            child_node.pos_start,
+                            child_node.pos_end,
+                            f"'{field_name}' is not defined in '{owner.group.name}'",
+                        )
 
                     if field_name.startswith("_") and not self.can_touch_private(owner):
                         raise exception.NameErrorForFC(
-                            child_node.pos_start, child_node.pos_end,
-                            f"'{field_name}' is private to '{owner.group.name}'")
+                            child_node.pos_start,
+                            child_node.pos_end,
+                            f"'{field_name}' is private to '{owner.group.name}'",
+                        )
 
                     owner = owner.fields[field_name]
                     continue
 
-                # Python 对象的属性交给兼容层去取，取回来还是 EPScript 值
                 if hasattr(owner, "get_attribute"):
                     try:
                         owner = owner.get_attribute(child_node.var_name_token.value)
                     except AttributeError:
                         raise exception.NameErrorForFC(
-                            child_node.pos_start, child_node.pos_end,
-                            f"'{child_node.var_name_token.value}' is not defined on {owner!r}")
+                            child_node.pos_start,
+                            child_node.pos_end,
+                            f"'{child_node.var_name_token.value}' is not defined "
+                            f"on {owner!r}",
+                        )
                 continue
 
             if isinstance(child_node, parser.nodes.FunctionCallNode):
-                owner = self.call_value_method(owner, child_node, symbol, support_chinese)
+                owner = self.call_value_method(
+                    owner, child_node, symbol, support_chinese
+                )
                 continue
 
             if isinstance(child_node, parser.nodes.IndexNode):
-                owner = self.apply_index(owner, child_node, symbol, support_chinese, father_call)
+                owner = self.apply_index(
+                    owner, child_node, symbol, support_chinese, father_call
+                )
                 continue
 
             raise exception.SyntaxErrorForFC(
-                child_node.pos_start, child_node.pos_end,
-                "Invalid syntax")
+                child_node.pos_start, child_node.pos_end, "Invalid syntax"
+            )
 
         return owner
 
-    def visit_FunctionCallNode(self, node, symbol, support_chinese, father_call):
-        value_to_call = self.visit(node.node_to_call, symbol, support_chinese, father_call)
+    def visit_FunctionCallNode(
+        self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
+    ) -> Any:
+        value_to_call = self.visit(
+            node.node_to_call, symbol, support_chinese, father_call
+        )
         if isinstance(value_to_call, BuiltinFunction):
             if not support_chinese and value_to_call.is_chinese():
                 raise exception.NameErrorForFC(
-                    node.node_to_call.pos_start, node.node_to_call.pos_end,
-                    f"{node.node_to_call.var_name_token.value} is not defined.")
+                    node.node_to_call.pos_start,
+                    node.node_to_call.pos_end,
+                    f"{node.node_to_call.var_name_token.value} is not defined.",
+                )
 
         value_to_call = value_to_call.copy().set_pos(node.pos_start, node.pos_end)
-        args = [self.visit(arg_node, symbol, support_chinese, father_call)
-                for arg_node in node.arg_nodes]
+        args = [
+            self.visit(arg_node, symbol, support_chinese, father_call)
+            for arg_node in node.arg_nodes
+        ]
 
         return_value = value_to_call.execute(args, symbol)
         return return_value.set_pos(node.pos_start, node.pos_end)
 
-    def literal_integer(self, node):
+    def literal_integer(self: Self, node: Any) -> Any:
         if isinstance(node, parser.nodes.IntegerNode):
             try:
                 return int(node.token.value)
             except ValueError:
                 return None
-        if isinstance(node, parser.nodes.UnaryOperationNode) and \
-                node.operator_token.type == token.tokens.MINUS and \
-                isinstance(node.node, parser.nodes.IntegerNode):
+        if (
+            isinstance(node, parser.nodes.UnaryOperationNode)
+            and node.operator_token.type == token.tokens.MINUS
+            and isinstance(node.node, parser.nodes.IntegerNode)
+        ):
             try:
                 return -int(node.node.token.value)
             except ValueError:
                 return None
         return None
 
-    def loop_fold_info(self, node, symbol, start_value, end_value, step_value):
+    def loop_fold_info(
+        self: Self,
+        node: Any,
+        symbol: Any,
+        start_value: Any,
+        end_value: Any,
+        step_value: Any,
+    ) -> Any:
         body = node.body_node
         if isinstance(body, parser.nodes.ExecutableNode):
             elements = body.element_nodes
@@ -1982,7 +2727,10 @@ class Interpreter:
         else:
             statement = body
 
-        if not isinstance(statement, parser.nodes.VarAssignNode) or not statement.is_reassignment:
+        if (
+            not isinstance(statement, parser.nodes.VarAssignNode)
+            or not statement.is_reassignment
+        ):
             return None
 
         name = statement.var_name_token.value
@@ -1992,10 +2740,15 @@ class Interpreter:
         expression = statement.var_value_node
         if not isinstance(expression, parser.nodes.BinaryOperationNode):
             return None
-        if expression.operator_token.type not in (token.tokens.PLUS, token.tokens.MINUS):
+        if expression.operator_token.type not in (
+            token.tokens.PLUS,
+            token.tokens.MINUS,
+        ):
             return None
-        if not isinstance(expression.left_node, parser.nodes.VarAccessNode) or \
-                expression.left_node.var_name_token.value != name:
+        if (
+            not isinstance(expression.left_node, parser.nodes.VarAccessNode)
+            or expression.left_node.var_name_token.value != name
+        ):
             return None
 
         delta = self.literal_integer(expression.right_node)
@@ -2021,16 +2774,18 @@ class Interpreter:
         key = (delta, start, end, step, current)
         return name, key, final, last
 
-    def apply_loop_values(self, node, symbol, info, final, last):
+    def apply_loop_values(
+        self: Self, node: Any, symbol: Any, info: Any, final: Any, last: Any
+    ) -> None:
         symbol.set(info[0], Integer(final))
         if last is not None:
             symbol.set(node.var_name_token.value, Integer(last))
 
-    def apply_loop_fold(self, node, symbol, info):
+    def apply_loop_fold(self: Self, node: Any, symbol: Any, info: Any) -> None:
         self.apply_loop_values(node, symbol, info, info[2], info[3])
 
     @staticmethod
-    def encode_cache_value(value):
+    def encode_cache_value(value: Any) -> Any:
         if isinstance(value, Integer):
             return ["i", value.value]
         if isinstance(value, Float):
@@ -2042,7 +2797,7 @@ class Interpreter:
         return None
 
     @staticmethod
-    def decode_cache_value(data):
+    def decode_cache_value(data: Any) -> Any:
         if not isinstance(data, list):
             return None
         kind = data[0] if data else None
@@ -2064,19 +2819,19 @@ class Interpreter:
             return None
         return None
 
-    def analyze_state(self, roots, exclude_name=None):
+    def analyze_state(self: Self, roots: Any, exclude_name: Any = None) -> Any:
         roles = {}
         names = []
         reads = set()
         writes = set()
 
-        def role(name):
+        def role(name: Any) -> Any:
             if name not in roles:
                 roles[name] = len(names)
                 names.append(name)
             return roles[name]
 
-        def visit(current):
+        def visit(current: Any) -> Any:
             if isinstance(current, parser.nodes.VarAccessNode):
                 name = current.var_name_token.value
                 reads.add(name)
@@ -2110,7 +2865,9 @@ class Interpreter:
                     body_signature = visit(body)
                     if condition_signature is None or body_signature is None:
                         return None
-                    cases.append([condition_signature, body_signature, bool(should_return_null)])
+                    cases.append(
+                        [condition_signature, body_signature, bool(should_return_null)]
+                    )
 
                 else_signature = None
                 if current.else_case is not None:
@@ -2127,7 +2884,11 @@ class Interpreter:
                 loop_role = role(name)
                 start = visit(current.start_value_node)
                 end = visit(current.end_value_node)
-                step = visit(current.step_value_node) if current.step_value_node is not None else None
+                step = (
+                    visit(current.step_value_node)
+                    if current.step_value_node is not None
+                    else None
+                )
                 body = visit(current.body_node)
                 if start is None or end is None or body is None:
                     return None
@@ -2170,19 +2931,23 @@ class Interpreter:
             return None
 
         ordered_names = [names[index] for index in sorted(roles.values())]
-        read_names = [name for name in ordered_names if name in reads and name != exclude_name]
+        read_names = [
+            name for name in ordered_names if name in reads and name != exclude_name
+        ]
         write_names = [name for name in ordered_names if name in writes]
         text = json.dumps(signatures, ensure_ascii=False, separators=(",", ":"))
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
         return digest, read_names, write_names
 
-    def analyze_loop_state(self, node):
+    def analyze_loop_state(self: Self, node: Any) -> Any:
         return self.analyze_state([node.body_node], node.var_name_token.value)
 
-    def analyze_while_state(self, node):
+    def analyze_while_state(self: Self, node: Any) -> Any:
         return self.analyze_state([node.condition_node, node.body_node])
 
-    def analyze_memoizable_function(self, func_name, arg_names, body_node):
+    def analyze_memoizable_function(
+        self: Self, func_name: Any, arg_names: Any, body_node: Any
+    ) -> Any:
         if not func_name:
             return False, None
 
@@ -2190,7 +2955,7 @@ class Interpreter:
         locals_ = set(arg_names)
         accesses = set()
 
-        def collect(current):
+        def collect(current: Any) -> None:
             if isinstance(current, parser.nodes.VarAssignNode):
                 locals_.add(current.var_name_token.value)
                 collect(current.var_value_node)
@@ -2232,7 +2997,7 @@ class Interpreter:
         if any(name not in allowed for name in accesses):
             return False, None
 
-        def check_assigned(current, assigned):
+        def check_assigned(current: Any, assigned: Any) -> Any:
             if isinstance(current, parser.nodes.VarAccessNode):
                 name = current.var_name_token.value
                 return name in assigned or name == func_name
@@ -2244,8 +3009,9 @@ class Interpreter:
                 return True
 
             if isinstance(current, parser.nodes.BinaryOperationNode):
-                return check_assigned(current.left_node, assigned) and \
-                    check_assigned(current.right_node, assigned)
+                return check_assigned(current.left_node, assigned) and check_assigned(
+                    current.right_node, assigned
+                )
 
             if isinstance(current, parser.nodes.UnaryOperationNode):
                 return check_assigned(current.node, assigned)
@@ -2256,22 +3022,25 @@ class Interpreter:
                         return False
                     if not check_assigned(body, set(assigned)):
                         return False
-                if current.else_case is not None and \
-                        not check_assigned(current.else_case[0], set(assigned)):
+                if current.else_case is not None and not check_assigned(
+                    current.else_case[0], set(assigned)
+                ):
                     return False
                 return True
 
             if isinstance(current, parser.nodes.WhileNode):
-                return check_assigned(current.condition_node, assigned) and \
-                    check_assigned(current.body_node, set(assigned))
+                return check_assigned(
+                    current.condition_node, assigned
+                ) and check_assigned(current.body_node, set(assigned))
 
             if isinstance(current, parser.nodes.ForNode):
                 if not check_assigned(current.start_value_node, assigned):
                     return False
                 if not check_assigned(current.end_value_node, assigned):
                     return False
-                if current.step_value_node is not None and \
-                        not check_assigned(current.step_value_node, assigned):
+                if current.step_value_node is not None and not check_assigned(
+                    current.step_value_node, assigned
+                ):
                     return False
                 body_assigned = set(assigned)
                 body_assigned.add(current.var_name_token.value)
@@ -2284,27 +3053,37 @@ class Interpreter:
                 return True
 
             if isinstance(current, parser.nodes.ReturnNode):
-                return current.node_to_return is None or \
-                    check_assigned(current.node_to_return, assigned)
+                return current.node_to_return is None or check_assigned(
+                    current.node_to_return, assigned
+                )
 
             if isinstance(current, parser.nodes.FunctionCallNode):
                 callee = current.node_to_call
-                if not isinstance(callee, parser.nodes.VarAccessNode) or \
-                        callee.var_name_token.value != func_name:
+                if (
+                    not isinstance(callee, parser.nodes.VarAccessNode)
+                    or callee.var_name_token.value != func_name
+                ):
                     return False
                 return all(check_assigned(arg, assigned) for arg in current.arg_nodes)
 
             if isinstance(current, (parser.nodes.BreakNode, parser.nodes.ContinueNode)):
                 return True
-            if isinstance(current, (parser.nodes.IntegerNode, parser.nodes.FloatNode,
-                                    parser.nodes.StringNode, parser.nodes.BooleanNode)):
+            if isinstance(
+                current,
+                (
+                    parser.nodes.IntegerNode,
+                    parser.nodes.FloatNode,
+                    parser.nodes.StringNode,
+                    parser.nodes.BooleanNode,
+                ),
+            ):
                 return True
             return False
 
         if not check_assigned(body_node, set(params)):
             return False, None
 
-        def visit(current):
+        def visit(current: Any) -> Any:
             if isinstance(current, parser.nodes.VarAccessNode):
                 return ["v", current.var_name_token.value]
 
@@ -2312,7 +3091,12 @@ class Interpreter:
                 value = visit(current.var_value_node)
                 if value is None:
                     return None
-                return ["set", current.var_name_token.value, current.is_reassignment, value]
+                return [
+                    "set",
+                    current.var_name_token.value,
+                    current.is_reassignment,
+                    value,
+                ]
 
             if isinstance(current, parser.nodes.BinaryOperationNode):
                 left = visit(current.left_node)
@@ -2334,7 +3118,9 @@ class Interpreter:
                     body_signature = visit(body)
                     if condition_signature is None or body_signature is None:
                         return None
-                    cases.append([condition_signature, body_signature, bool(should_return_null)])
+                    cases.append(
+                        [condition_signature, body_signature, bool(should_return_null)]
+                    )
                 else_signature = None
                 if current.else_case is not None:
                     body, should_return_null = current.else_case
@@ -2354,7 +3140,11 @@ class Interpreter:
             if isinstance(current, parser.nodes.ForNode):
                 start = visit(current.start_value_node)
                 end = visit(current.end_value_node)
-                step = visit(current.step_value_node) if current.step_value_node is not None else None
+                step = (
+                    visit(current.step_value_node)
+                    if current.step_value_node is not None
+                    else None
+                )
                 body = visit(current.body_node)
                 if start is None or end is None or body is None:
                     return None
@@ -2370,15 +3160,21 @@ class Interpreter:
                 return ["block", elements]
 
             if isinstance(current, parser.nodes.ReturnNode):
-                value = visit(current.node_to_return) if current.node_to_return is not None else None
+                value = (
+                    visit(current.node_to_return)
+                    if current.node_to_return is not None
+                    else None
+                )
                 if current.node_to_return is not None and value is None:
                     return None
                 return ["return", value]
 
             if isinstance(current, parser.nodes.FunctionCallNode):
                 callee = current.node_to_call
-                if not isinstance(callee, parser.nodes.VarAccessNode) or \
-                        callee.var_name_token.value != func_name:
+                if (
+                    not isinstance(callee, parser.nodes.VarAccessNode)
+                    or callee.var_name_token.value != func_name
+                ):
                     return None
                 args = []
                 for arg in current.arg_nodes:
@@ -2411,7 +3207,7 @@ class Interpreter:
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
         return True, digest
 
-    def apply_state_writes(self, symbol, analysis, cached):
+    def apply_state_writes(self: Self, symbol: Any, analysis: Any, cached: Any) -> bool:
         if not isinstance(cached, dict):
             return False
         writes = cached.get("writes")
@@ -2429,7 +3225,9 @@ class Interpreter:
             symbol.set(name, value)
         return True
 
-    def apply_state_cache(self, node, symbol, analysis, cached):
+    def apply_state_cache(
+        self: Self, node: Any, symbol: Any, analysis: Any, cached: Any
+    ) -> bool:
         if not self.apply_state_writes(symbol, analysis, cached):
             return False
 
@@ -2444,7 +3242,7 @@ class Interpreter:
             symbol.set(node.var_name_token.value, last)
         return True
 
-    def encode_state_writes(self, symbol, analysis):
+    def encode_state_writes(self: Self, symbol: Any, analysis: Any) -> Any:
         writes = []
         for name in analysis[2]:
             encoded = self.encode_cache_value(symbol.get(name))
@@ -2453,7 +3251,15 @@ class Interpreter:
             writes.append(encoded)
         return writes
 
-    def store_state_cache(self, symbol, analysis, key, start, end, step):
+    def store_state_cache(
+        self: Self,
+        symbol: Any,
+        analysis: Any,
+        key: Any,
+        start: Any,
+        end: Any,
+        step: Any,
+    ) -> None:
         writes = self.encode_state_writes(symbol, analysis)
         if writes is None:
             return
@@ -2464,35 +3270,53 @@ class Interpreter:
             last = self.encode_cache_value(Integer(start + step * (count - 1)))
         cache.put(key, {"writes": writes, "last": last})
 
-    def store_while_state_cache(self, symbol, analysis, key):
+    def store_while_state_cache(
+        self: Self, symbol: Any, analysis: Any, key: Any
+    ) -> None:
         writes = self.encode_state_writes(symbol, analysis)
         if writes is not None:
             cache.put(key, {"writes": writes})
 
-    def visit_ForNode(self, node, symbol, support_chinese, father_call):
+    def visit_ForNode(
+        self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
+    ) -> Any:
         var_name = node.var_name_token.value
-        start_value = self.visit(node.start_value_node, symbol, support_chinese, father_call)
+        start_value = self.visit(
+            node.start_value_node, symbol, support_chinese, father_call
+        )
         if not isinstance(start_value, Integer):
             raise exception.TypeErrorForFC(
-                node.start_value_node.pos_start, node.start_value_node.pos_end,
-                f"Loop start must be 'Integer', not '{type(start_value).__name__}'")
+                node.start_value_node.pos_start,
+                node.start_value_node.pos_end,
+                f"Loop start must be 'Integer', not '{type(start_value).__name__}'",
+            )
 
-        end_value = self.visit(node.end_value_node, symbol, support_chinese, father_call)
+        end_value = self.visit(
+            node.end_value_node, symbol, support_chinese, father_call
+        )
         if not isinstance(end_value, Integer):
             raise exception.TypeErrorForFC(
-                node.end_value_node.pos_start, node.end_value_node.pos_end,
-                f"Loop end must be 'Integer', not '{type(end_value).__name__}'")
+                node.end_value_node.pos_start,
+                node.end_value_node.pos_end,
+                f"Loop end must be 'Integer', not '{type(end_value).__name__}'",
+            )
 
         if node.step_value_node:
-            step_value = self.visit(node.step_value_node, symbol, support_chinese, father_call)
+            step_value = self.visit(
+                node.step_value_node, symbol, support_chinese, father_call
+            )
             if not isinstance(step_value, Integer):
                 raise exception.TypeErrorForFC(
-                    node.step_value_node.pos_start, node.step_value_node.pos_end,
-                    f"Loop step must be 'Integer', not '{type(step_value).__name__}'")
+                    node.step_value_node.pos_start,
+                    node.step_value_node.pos_end,
+                    f"Loop step must be 'Integer', not '{type(step_value).__name__}'",
+                )
             if int(step_value.value) == 0:
                 raise exception.ValueErrorForFC(
-                    node.step_value_node.pos_start, node.step_value_node.pos_end,
-                    "Loop step can not be 0")
+                    node.step_value_node.pos_start,
+                    node.step_value_node.pos_end,
+                    "Loop step can not be 0",
+                )
         else:
             step_value = Integer(1)
 
@@ -2502,9 +3326,12 @@ class Interpreter:
             if info is not None:
                 cache_key = cache.loop_key(*info[1])
                 cached = cache.get(cache_key)
-                if isinstance(cached, list) and len(cached) == 2 and \
-                        isinstance(cached[0], int) and \
-                        (cached[1] is None or isinstance(cached[1], int)):
+                if (
+                    isinstance(cached, list)
+                    and len(cached) == 2
+                    and isinstance(cached[0], int)
+                    and (cached[1] is None or isinstance(cached[1], int))
+                ):
                     self.apply_loop_values(node, symbol, info, cached[0], cached[1])
                     return BaseNullCallBackButValue(None)
 
@@ -2536,14 +3363,21 @@ class Interpreter:
 
                 if reads is not None:
                     state_key = cache.state_key(
-                        state[0], int(start_value.value), int(end_value.value),
-                        int(step_value.value), reads)
+                        state[0],
+                        int(start_value.value),
+                        int(end_value.value),
+                        int(step_value.value),
+                        reads,
+                    )
                     cached = cache.get(state_key)
                     if self.apply_state_cache(node, symbol, state, cached):
                         return BaseNullCallBackButValue(None)
 
-        for i in range(int(start_value.value), int(end_value.value) + int(step_value.value),
-                       int(step_value.value)):
+        for i in range(
+            int(start_value.value),
+            int(end_value.value) + int(step_value.value),
+            int(step_value.value),
+        ):
             symbol.set(var_name, Integer(i))
             try:
                 self.visit(node.body_node, symbol, support_chinese, father_call)
@@ -2558,12 +3392,19 @@ class Interpreter:
 
         if state is not None and state_key is not None:
             self.store_state_cache(
-                symbol, state, state_key,
-                int(start_value.value), int(end_value.value), int(step_value.value))
+                symbol,
+                state,
+                state_key,
+                int(start_value.value),
+                int(end_value.value),
+                int(step_value.value),
+            )
 
         return BaseNullCallBackButValue(None)
 
-    def visit_WhileNode(self, node, symbol, support_chinese, father_call):
+    def visit_WhileNode(
+        self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
+    ) -> Any:
         state = None
         state_key = None
         if self.politeness >= 0 and cache.ENABLED:
@@ -2585,7 +3426,9 @@ class Interpreter:
                         return BaseNullCallBackButValue(None)
 
         while True:
-            if not self.visit(node.condition_node, symbol, support_chinese, father_call).is_true():
+            if not self.visit(
+                node.condition_node, symbol, support_chinese, father_call
+            ).is_true():
                 break
 
             try:
@@ -2600,10 +3443,18 @@ class Interpreter:
 
         return BaseNullCallBackButValue(None)
 
-    # 语法糖
-    def apply_index(self, value, index_node, symbol, support_chinese, father_call):
-        indexes = [self.visit(item, symbol, support_chinese, father_call)
-                   for item in index_node.index_nodes]
+    def apply_index(
+        self: Self,
+        value: Any,
+        index_node: Any,
+        symbol: Any,
+        support_chinese: Any,
+        father_call: Any,
+    ) -> Any:
+        indexes = [
+            self.visit(item, symbol, support_chinese, father_call)
+            for item in index_node.index_nodes
+        ]
         from_index = indexes[0]
         to_index = indexes[1] if len(indexes) > 1 else None
         step_index = indexes[2] if len(indexes) > 2 else None
@@ -2613,32 +3464,50 @@ class Interpreter:
             raise error.error
         return result.set_pos(index_node.pos_start, index_node.pos_end)
 
-    def visit_SubBlockNode(self, node, symbol, support_chinese, father_call):
+    def visit_SubBlockNode(
+        self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
+    ) -> Any:
         value = self.visit(node.element_nodes, symbol, support_chinese, father_call)
-        from_index_token = self.visit(node.from_index_token, symbol, support_chinese, father_call)
-        to_index_token = self.visit(node.to_index_token, symbol, support_chinese, father_call) \
-            if node.to_index_token else None
-        step_token_token = self.visit(node.step_token_token, symbol, support_chinese, father_call) \
-            if node.step_token_token else None
+        from_index_token = self.visit(
+            node.from_index_token, symbol, support_chinese, father_call
+        )
+        to_index_token = (
+            self.visit(node.to_index_token, symbol, support_chinese, father_call)
+            if node.to_index_token
+            else None
+        )
+        step_token_token = (
+            self.visit(node.step_token_token, symbol, support_chinese, father_call)
+            if node.step_token_token
+            else None
+        )
 
-        result, error = value.sub_block(from_index_token, to_index_token, step_token_token)
+        result, error = value.sub_block(
+            from_index_token, to_index_token, step_token_token
+        )
         if error is not None:
             raise error.error
         return result.set_pos(node.pos_start, node.pos_end)
 
-    def visit_SubscriptAssignNode(self, node, symbol, support_chinese, father_call):
+    def visit_SubscriptAssignNode(
+        self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
+    ) -> Any:
         target = self.visit(node.target_node, symbol, support_chinese, father_call)
         if not isinstance(target, Dict):
             raise exception.TypeErrorForFC(
-                node.pos_start, node.pos_end,
-                f"Can not assign to a subscript of '{type(target).__name__}'")
+                node.pos_start,
+                node.pos_end,
+                f"Can not assign to a subscript of '{type(target).__name__}'",
+            )
 
         key_node = node.index_nodes[0]
         key = self.visit(key_node, symbol, support_chinese, father_call)
         if not isinstance(key, String):
             raise exception.TypeErrorForFC(
-                key_node.pos_start, key_node.pos_end,
-                f"Dictionary key must be 'String', not '{type(key).__name__}'")
+                key_node.pos_start,
+                key_node.pos_end,
+                f"Dictionary key must be 'String', not '{type(key).__name__}'",
+            )
 
         value = self.visit(node.value_node, symbol, support_chinese, father_call)
         if isinstance(value, BaseNullCallBackButValue):
@@ -2647,31 +3516,47 @@ class Interpreter:
         target.value[key.value] = value
         return BaseNullCallBackButValue(value)
 
-    def visit_BooleanNode(self, node, symbol, support_chinese, father_call):
+    def visit_BooleanNode(
+        self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
+    ) -> Any:
         return Boolean(node.boolean).set_pos(node.pos_start, node.pos_end)
 
-    def visit_StringNode(self, node, symbol, support_chinese, father_call):
+    def visit_StringNode(
+        self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
+    ) -> Any:
         return String(node.token.value).set_pos(node.pos_start, node.pos_end)
 
-    def visit_IntegerNode(self, node, symbol, support_chinese, father_call):
+    def visit_IntegerNode(
+        self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
+    ) -> Any:
         return Integer(node.token.value).set_pos(node.pos_start, node.pos_end)
 
-    def visit_FloatNode(self, node, symbol, support_chinese, father_call):
+    def visit_FloatNode(
+        self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
+    ) -> Any:
         return Float(node.token.value, node.prec).set_pos(node.pos_start, node.pos_end)
 
-    def visit_ArrayNode(self, node, symbol, support_chinese, father_call):
-        elements = [self.visit(element, symbol, support_chinese, father_call)
-                    for element in node.element_nodes]
+    def visit_ArrayNode(
+        self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
+    ) -> Any:
+        elements = [
+            self.visit(element, symbol, support_chinese, father_call)
+            for element in node.element_nodes
+        ]
         return Array(elements).set_pos(node.pos_start, node.pos_end)
 
-    def visit_DictNode(self, node, symbol, support_chinese, father_call):
+    def visit_DictNode(
+        self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
+    ) -> Any:
         result = Dict()
         for key_node, value_node in node.pairs:
             key = self.visit(key_node, symbol, support_chinese, father_call)
             if not isinstance(key, String):
                 raise exception.TypeErrorForFC(
-                    key_node.pos_start, key_node.pos_end,
-                    f"Dictionary key must be 'String', not '{type(key).__name__}'")
+                    key_node.pos_start,
+                    key_node.pos_end,
+                    f"Dictionary key must be 'String', not '{type(key).__name__}'",
+                )
 
             value = self.visit(value_node, symbol, support_chinese, father_call)
             if isinstance(value, BaseNullCallBackButValue):
@@ -2680,7 +3565,9 @@ class Interpreter:
 
         return result.set_pos(node.pos_start, node.pos_end)
 
-    def visit_SuperpositionNode(self, node, symbol, support_chinese, father_call):
+    def visit_SuperpositionNode(
+        self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
+    ) -> Any:
         values = []
         for value_node in node.values:
             value = self.visit(value_node, symbol, support_chinese, father_call)
@@ -2689,12 +3576,13 @@ class Interpreter:
             values.append(value)
         return Superposition(values).set_pos(node.pos_start, node.pos_end)
 
-    def visit_BinaryOperationNode(self, node, symbol, support_chinese, father_call):
+    def visit_BinaryOperationNode(
+        self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
+    ) -> Any:
         left = self.visit(node.left_node, symbol, support_chinese, father_call)
         if isinstance(left, Superposition):
             left = left.collapse()
 
-        # and / or 先看左边，结果定得下来就不算右边
         if node.operator_token.type == token.tokens.AND and not left.is_true():
             return Boolean(False).set_pos(node.pos_start, node.pos_end)
         if node.operator_token.type == token.tokens.OR and left.is_true():
@@ -2738,7 +3626,9 @@ class Interpreter:
             raise error.error
         return result.set_pos(node.pos_start, node.pos_end)
 
-    def visit_UnaryOperationNode(self, node, symbol, support_chinese, father_call):
+    def visit_UnaryOperationNode(
+        self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
+    ) -> Any:
         if node.operator_token.type == token.tokens.MINUS:
             number = self.visit(node.node, symbol, support_chinese, father_call)
             if isinstance(number, Superposition):
@@ -2759,16 +3649,24 @@ class Interpreter:
             raise error.error
         return number.set_pos(node.pos_start, node.pos_end)
 
-    def visit_BreakNode(self, node, symbol, support_chinese, father_call):
+    def visit_BreakNode(
+        self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
+    ) -> None:
         raise BreakSignal()
 
-    def visit_ContinueNode(self, node, symbol, support_chinese, father_call):
+    def visit_ContinueNode(
+        self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
+    ) -> None:
         raise ContinueSignal()
 
-    def visit_ReturnNode(self, node, symbol, support_chinese, father_call):
+    def visit_ReturnNode(
+        self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
+    ) -> None:
         if node.node_to_return:
-            value = self.visit(node.node_to_return, symbol, support_chinese, father_call)
-            # 返回值也是一次观测
+            value = self.visit(
+                node.node_to_return, symbol, support_chinese, father_call
+            )
+
             if isinstance(value, Superposition):
                 value = value.collapse()
         else:
@@ -2776,7 +3674,9 @@ class Interpreter:
 
         raise ReturnSignal(value)
 
-    def visit_ExecutableNode(self, node, symbol, support_chinese, father_call):
+    def visit_ExecutableNode(
+        self: Self, node: Any, symbol: Any, support_chinese: Any, father_call: Any
+    ) -> Any:
         elements = node.element_nodes
 
         if not elements:
@@ -2784,14 +3684,15 @@ class Interpreter:
         if len(elements) == 1:
             return self.visit(elements[0], symbol, support_chinese, father_call)
 
-        return [self.visit(element, symbol, support_chinese, father_call)
-                for element in elements]
+        return [
+            self.visit(element, symbol, support_chinese, father_call)
+            for element in elements
+        ]
 
 
-# 内置函数
 BuiltinFunction.output = BuiltinFunction("output")
 BuiltinFunction.readline = BuiltinFunction("readline")
-BuiltinFunction.readline_cnkeyword =BuiltinFunction("readline_cnkeyword")
+BuiltinFunction.readline_cnkeyword = BuiltinFunction("readline_cnkeyword")
 BuiltinFunction.output_cnkeyword = BuiltinFunction("output_cnkeyword")
 BuiltinFunction.run = BuiltinFunction("run")
 BuiltinFunction.run_cnkeyword = BuiltinFunction("run_cnkeyword")
@@ -2833,24 +3734,33 @@ SymbolTable_.set("memory", BuiltinFunction.memory)
 SymbolTable_.set("内存", BuiltinFunction.memory_cnkeyword)
 
 
-def run(syntax_: str, support_chinese_keyword: bool,
-              quote_file: str, quote_module: str, symbol=SymbolTable_,
-              politeness_enabled=None
-        ) -> RuntimeResult | exception.BaseExceptionForFC:
-    # Float 运算会留下全局 Decimal 精度，下一次运行从默认精度重新开始
+def run(
+    syntax_: str,
+    support_chinese_keyword: bool,
+    quote_file: str,
+    quote_module: str,
+    symbol: Any = SymbolTable_,
+    politeness_enabled: Any = None,
+) -> RuntimeResult | exception.BaseExceptionForFC:
+
     decimal.getcontext().prec = 28
 
     if politeness_enabled is None:
         politeness_enabled = POLITENESS_ENABLED
 
-    error, tokens = token.Lexer(syntax_, support_chinese_keyword, quote_file, quote_module).make_token()
+    error, tokens = token.Lexer(
+        syntax_, support_chinese_keyword, quote_file, quote_module
+    ).make_token()
 
-    if len(tokens) == 1: return RuntimeResult().success(BaseNullCallBackButValue(None))
-    if error: return error
+    if len(tokens) == 1:
+        return RuntimeResult().success(BaseNullCallBackButValue(None))
+    if error:
+        return error
 
     parser_ = parser.Parser(tokens)
     ast = parser_.parse()
-    if ast.error: return ast.error
+    if ast.error:
+        return ast.error
 
     try:
         interpreter_ = Interpreter()

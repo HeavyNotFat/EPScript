@@ -1,4 +1,5 @@
 import re
+from typing import Any
 
 TOKEN_PATTERN = re.compile(
     r"#[^#\n]*#?"
@@ -17,11 +18,11 @@ BRACKET_PAIRS = {")": "(", "]": "[", "}": "{", "）": "（", "】": "【", "」"
 TAGS = ("keyword", "builtin", "number", "string", "comment")
 
 
-def _tag_span(text_widget, tag, start, end):
+def _tag_span(text_widget: Any, tag: Any, start: Any, end: Any) -> None:
     text_widget.tag_add(tag, f"1.0+{start}c", f"1.0+{end}c")
 
 
-def _token_tag(word, keywords, builtins):
+def _token_tag(word: Any, keywords: Any, builtins: Any) -> str | None:
     if word.startswith("#"):
         return "comment"
     if word[0] in "\"'“‘":
@@ -35,15 +36,17 @@ def _token_tag(word, keywords, builtins):
     return None
 
 
-def _is_protected(position, spans):
+def _is_protected(position: Any, spans: Any) -> bool:
     for start, end in spans:
         if start <= position < end:
             return True
     return False
 
 
-def _match_parentheses(text_widget, content, colors, protected):
-    # 括号按嵌套深度循环上色，字符串和注释里的括号不参与
+def _match_parentheses(
+    text_widget: Any, content: Any, colors: Any, protected: Any
+) -> None:
+
     for index in range(len(colors)):
         tag = f"bracket_{index}"
         text_widget.tag_remove(tag, "1.0", "end")
@@ -55,16 +58,28 @@ def _match_parentheses(text_widget, content, colors, protected):
             if _is_protected(position, protected):
                 continue
             stack.append(char)
-            _tag_span(text_widget, f"bracket_{(len(stack) - 1) % len(colors)}", position, position + 1)
+            _tag_span(
+                text_widget,
+                f"bracket_{(len(stack) - 1) % len(colors)}",
+                position,
+                position + 1,
+            )
         elif char in BRACKET_CLOSERS:
             if _is_protected(position, protected):
                 continue
             if stack and BRACKET_PAIRS[char] == stack[-1]:
                 stack.pop()
-                _tag_span(text_widget, f"bracket_{len(stack) % len(colors)}", position, position + 1)
+                _tag_span(
+                    text_widget,
+                    f"bracket_{len(stack) % len(colors)}",
+                    position,
+                    position + 1,
+                )
 
 
-def highlight(text_widget, syntaxes: list, function: list, settings: dict):
+def highlight(
+    text_widget: Any, syntaxes: list[str], function: list[str], settings: dict[str, Any]
+) -> None:
     keywords = set(syntaxes)
     builtins = set(function)
 
@@ -83,4 +98,6 @@ def highlight(text_widget, syntaxes: list, function: list, settings: dict):
         if tag in ("string", "comment"):
             protected.append((match.start(), match.end()))
 
-    _match_parentheses(text_widget, content, settings["highlight"]["including"], protected)
+    _match_parentheses(
+        text_widget, content, settings["highlight"]["including"], protected
+    )

@@ -7,7 +7,11 @@ import threading
 import time
 import tkinter as tk
 
-sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+sys.path.append(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+)
+
+from typing import Any, Self
 
 from core import exception, interpreter
 
@@ -18,42 +22,42 @@ WINDOW_HEIGHT = 700
 
 
 class IdleCall(interpreter.BaseFunction):
-    def __init__(self, name, handler):
+    def __init__(self: Self, name: Any, handler: Any) -> None:
         super().__init__(name)
         self.handler = handler
         self.arg_names = ["content"]
 
-    def execute(self, args, parent_symbol):
+    def execute(self: Self, args: Any, parent_symbol: Any) -> Any:
         self.check_args(self.arg_names, args)
         return self.handler(args[0])
 
-    def copy(self):
+    def copy(self: Self) -> Any:
         copy = IdleCall(self.name, self.handler)
         copy.set_pos(self.start_pos, self.end_pos)
         return copy
 
 
 class RunSink:
-    def __init__(self, window):
+    def __init__(self: Self, window: Any) -> None:
         self.window = window
 
-    def write(self, text):
+    def write(self: Self, text: Any) -> None:
         self.window.output_queue.put(("output", text))
 
-    def read(self, prompt):
+    def read(self: Self, prompt: Any) -> Any:
         return self.window.ask(prompt)
 
 
-def build_symbol_table(sink):
+def build_symbol_table(sink: Any) -> Any:
     table = interpreter.SymbolTable()
     table.symbol_table.update(BASELINE)
 
-    def emit(value):
+    def emit(value: Any) -> Any:
         if not isinstance(value, interpreter.BaseNullCallBackButValue):
             sink.write(str(value) + "\n")
         return interpreter.BaseNullCallBackButValue(interpreter.Boolean(None))
 
-    def ask(value):
+    def ask(value: Any) -> Any:
         return interpreter.String(sink.read(str(value)))
 
     for name in ("output", "输出"):
@@ -64,17 +68,19 @@ def build_symbol_table(sink):
     return table
 
 
-def _value_text(value):
+def _value_text(value: Any) -> Any:
     if value is None or isinstance(value, (list, interpreter.BaseNullCallBackButValue)):
         return None
-    if isinstance(value, (interpreter.BaseFunction, interpreter.Class, interpreter.ClassInstance)):
+    if isinstance(
+        value, (interpreter.BaseFunction, interpreter.Class, interpreter.ClassInstance)
+    ):
         return None
     if isinstance(value, interpreter.Boolean) and value.value == "null":
         return None
     return str(value)
 
 
-def runner(text, file, sink):
+def runner(text: Any, file: Any, sink: Any) -> Any:
     result = interpreter.run(text, True, file, "<module>", build_symbol_table(sink))
     if isinstance(result, exception.BaseExceptionForFC):
         return [ANSI_PATTERN.sub("", result.as_string()), None]
@@ -82,7 +88,9 @@ def runner(text, file, sink):
 
 
 class RunUI(tk.Toplevel):
-    def __init__(self, father, x, y, ox, is_selection=False):
+    def __init__(
+        self: Self, father: Any, x: Any, y: Any, ox: Any, is_selection: Any = False
+    ) -> None:
         super().__init__(father)
 
         self.father = father
@@ -95,7 +103,6 @@ class RunUI(tk.Toplevel):
         size = father.settings["view"]["font"]["size"]
         self.title("Run - EPScript IDLE")
 
-        # 跟着编辑窗口的宽度走，两边看起来才像一对
         width = max(360, int(ox))
         screen_width = self.winfo_screenwidth()
         position_x = x + ox if x + ox + width <= screen_width else max(0, x - width)
@@ -103,8 +110,12 @@ class RunUI(tk.Toplevel):
 
         self.yscroll_bar = tk.Scrollbar(self, orient=tk.VERTICAL)
         self.content_bar = tk.Text(
-            self, wrap="word", yscrollcommand=self.yscroll_bar.set,
-            font=(father.font_name, size), padx=6, pady=4,
+            self,
+            wrap="word",
+            yscrollcommand=self.yscroll_bar.set,
+            font=(father.font_name, size),
+            padx=6,
+            pady=4,
         )
         self.yscroll_bar.configure(command=self.content_bar.yview)
         self.yscroll_bar.pack(side=tk.RIGHT, fill=tk.Y)
@@ -115,14 +126,17 @@ class RunUI(tk.Toplevel):
         self.content_bar.tag_config("header", foreground="#808080")
 
         self.input_row = tk.Frame(self)
-        tk.Label(self.input_row, text=">>>", font=(father.font_name, size)).pack(side=tk.LEFT, padx=(6, 2))
+        tk.Label(self.input_row, text=">>>", font=(father.font_name, size)).pack(
+            side=tk.LEFT, padx=(6, 2)
+        )
         self.input_entry = tk.Entry(self.input_row, font=(father.font_name, size))
         self.input_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6), pady=3)
         self.input_entry.bind("<Return>", self._submit_input)
         self.input_entry.configure(state="disabled")
 
         self._write(
-            f"EPScript Interpreter on {platform.system()} at {time.strftime('%H:%M:%S')} running\n"
+            f"EPScript Interpreter on {platform.system()} "
+            f"at {time.strftime('%H:%M:%S')} running\n"
             f"= {father.filename}\n\n",
             "header",
         )
@@ -131,7 +145,7 @@ class RunUI(tk.Toplevel):
         threading.Thread(target=self._run, args=(source,), daemon=True).start()
         self.after(30, self._drain)
 
-    def _source(self):
+    def _source(self: Self) -> Any:
         if self.is_selection:
             try:
                 return self.father.content_bar.get(tk.SEL_FIRST, tk.SEL_LAST)
@@ -139,20 +153,20 @@ class RunUI(tk.Toplevel):
                 pass
         return self.father.content_bar.get("1.0", "end-1c")
 
-    def _write(self, text, tag):
+    def _write(self: Self, text: Any, tag: Any) -> None:
         self.content_bar.configure(state=tk.NORMAL)
         self.content_bar.insert(tk.END, text, tag)
         self.content_bar.configure(state=tk.DISABLED)
         self.content_bar.yview_moveto(1.0)
 
-    def _run(self, source):
+    def _run(self: Self, source: Any) -> None:
         try:
             error, out = runner(source, self.father.filename, RunSink(self))
-        except BaseException as exception_:  # noqa: BLE001
+        except BaseException as exception_:
             error, out = f"{type(exception_).__name__}: {exception_}", None
         self.output_queue.put(("done", (error, out)))
 
-    def _drain(self):
+    def _drain(self: Self) -> None:
         while True:
             try:
                 kind, payload = self.output_queue.get_nowait()
@@ -170,7 +184,7 @@ class RunUI(tk.Toplevel):
         if self.running:
             self.after(30, self._drain)
 
-    def _finish(self, payload):
+    def _finish(self: Self, payload: Any) -> None:
         error, out = payload
         self.running = False
 
@@ -190,7 +204,7 @@ class RunUI(tk.Toplevel):
 
         self._write(f"\n\nRun finished with exit code {code}\n", "header")
 
-    def ask(self, prompt):
+    def ask(self: Self, prompt: Any) -> Any:
         if prompt:
             self.output_queue.put(("output", str(prompt)))
         self.input_payload = None
@@ -199,13 +213,13 @@ class RunUI(tk.Toplevel):
         self.input_event.wait()
         return self.input_payload if self.input_payload is not None else ""
 
-    def _begin_input(self):
+    def _begin_input(self: Self) -> None:
         self.input_row.pack(side=tk.BOTTOM, fill=tk.X)
         self.input_entry.configure(state="normal")
         self.input_entry.delete(0, tk.END)
         self.input_entry.focus_set()
 
-    def _submit_input(self, event=None):
+    def _submit_input(self: Self, event: Any = None) -> str:
         value = self.input_entry.get()
         self.input_entry.delete(0, tk.END)
         self.input_entry.configure(state="disabled")

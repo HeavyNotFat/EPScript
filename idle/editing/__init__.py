@@ -1,13 +1,20 @@
 import re
 import tkinter as tk
+from typing import Any, Self
 
 PAIRS = {
-    "(": ")", "[": "]", "{": "}",
-    "（": "）", "【": "】", "「": "」",
+    "(": ")",
+    "[": "]",
+    "{": "}",
+    "（": "）",
+    "【": "】",
+    "「": "」",
 }
 QUOTES = {
-    '"': '"', "'": "'",
-    "“": "”", "‘": "’",
+    '"': '"',
+    "'": "'",
+    "“": "”",
+    "‘": "’",
 }
 OPENERS = set(PAIRS) | set(QUOTES)
 CLOSERS = set(PAIRS.values()) | set(QUOTES.values())
@@ -35,13 +42,13 @@ MAX_MATCH_LENGTH = 200_000
 
 
 class Assistant:
-    def __init__(self, idle):
+    def __init__(self: Self, idle: Any) -> None:
         self.idle = idle
         self.text = idle.content_bar
         self.match_job = None
         self.attach()
 
-    def attach(self):
+    def attach(self: Self) -> None:
         self.text.bind("<Key>", self.on_key, add="+")
         self.text.bind("<BackSpace>", self.on_backspace, add="+")
         self.text.bind("<KeyRelease>", self.on_cursor_moved, add="+")
@@ -49,10 +56,10 @@ class Assistant:
         self.idle.bind("<Control-slash>", self.toggle_comment)
         self.idle.bind("<Control-Key-slash>", self.toggle_comment)
 
-    def indent(self):
+    def indent(self: Self) -> Any:
         return " " * int(self.idle.settings["indent"])
 
-    def on_key(self, event):
+    def on_key(self: Self, event: Any) -> Any:
         char = event.char
         if not char:
             return None
@@ -62,7 +69,7 @@ class Assistant:
             return self.close_pair(char)
         return None
 
-    def open_pair(self, char):
+    def open_pair(self: Self, char: Any) -> str:
         close = PAIRS.get(char, QUOTES.get(char))
 
         if self.has_selection():
@@ -83,12 +90,11 @@ class Assistant:
         self.text.mark_set(tk.INSERT, "insert -1c")
         return "break"
 
-    def close_pair(self, char):
+    def close_pair(self: Self, char: Any) -> str | None:
         if self.next_char() == char:
             self.text.mark_set(tk.INSERT, "insert +1c")
             return "break"
 
-        # 行首只有空格时先退一级，再让字符自己插进去
         line_start = self.text.index("insert linestart")
         before = self.text.get(line_start, tk.INSERT)
         step = len(self.indent())
@@ -97,18 +103,22 @@ class Assistant:
             self.text.insert(line_start, before[:-step])
         return None
 
-    def on_backspace(self, event=None):
+    def on_backspace(self: Self, event: Any = None) -> str | None:
         if self.has_selection():
             return None
 
         before = self.text.get("insert -1c", tk.INSERT)
         after = self.text.get(tk.INSERT, "insert +1c")
-        if before and after and (PAIRS.get(before) == after or QUOTES.get(before) == after):
+        if (
+            before
+            and after
+            and (PAIRS.get(before) == after or QUOTES.get(before) == after)
+        ):
             self.text.delete("insert -1c", "insert +1c")
             return "break"
         return None
 
-    def on_return(self, event=None):
+    def on_return(self: Self, event: Any = None) -> bool:
         before = self.text.get("insert -1c", tk.INSERT)
         after = self.text.get(tk.INSERT, "insert +1c")
         indent = self.line_indent()
@@ -125,17 +135,17 @@ class Assistant:
 
         return False
 
-    def line_indent(self):
+    def line_indent(self: Self) -> Any:
         line = self.text.get(self.text.index("insert linestart"), tk.INSERT)
         return re.match(r"[ \t]*", line).group(0)
 
-    def has_selection(self):
+    def has_selection(self: Self) -> Any:
         return bool(self.text.tag_ranges("sel"))
 
-    def next_char(self):
+    def next_char(self: Self) -> Any:
         return self.text.get(tk.INSERT, "insert +1c")
 
-    def expand_snippet(self):
+    def expand_snippet(self: Self) -> bool:
         if not self.idle.settings.get("snippet", True):
             return False
 
@@ -144,14 +154,16 @@ class Assistant:
         if template is None:
             return False
 
-        caret = template.index(CURSOR_MARK) if CURSOR_MARK in template else len(template)
+        caret = (
+            template.index(CURSOR_MARK) if CURSOR_MARK in template else len(template)
+        )
         body = template.replace(CURSOR_MARK, "", 1)
         self.text.delete(start, tk.INSERT)
         self.text.insert(start, body)
         self.text.mark_set(tk.INSERT, f"{start} +{caret}c")
         return True
 
-    def toggle_comment(self, event=None):
+    def toggle_comment(self: Self, event: Any = None) -> str:
         text = self.text
         try:
             start = text.index("sel.first")
@@ -162,7 +174,10 @@ class Assistant:
 
         first = int(start.split(".")[0])
         last = int(end.split(".")[0])
-        lines = [text.get(f"{number}.0", f"{number}.end") for number in range(first, last + 1)]
+        lines = [
+            text.get(f"{number}.0", f"{number}.end")
+            for number in range(first, last + 1)
+        ]
         commented = all(line.lstrip().startswith("#") for line in lines if line.strip())
 
         for number in range(first, last + 1):
@@ -176,12 +191,12 @@ class Assistant:
             text.replace(f"{number}.0", f"{number}.end", new_line)
         return "break"
 
-    def on_cursor_moved(self, event=None):
+    def on_cursor_moved(self: Self, event: Any = None) -> None:
         if self.match_job is not None:
             self.text.after_cancel(self.match_job)
         self.match_job = self.text.after(40, self.update_match)
 
-    def update_match(self):
+    def update_match(self: Self) -> None:
         self.match_job = None
         self.text.tag_remove("match", "1.0", "end")
 
@@ -200,7 +215,7 @@ class Assistant:
                 return
 
     @staticmethod
-    def find_partner(content, index):
+    def find_partner(content: Any, index: Any) -> Any:
         char = content[index]
 
         if char in OPENERS:

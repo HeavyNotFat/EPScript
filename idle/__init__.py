@@ -9,19 +9,25 @@ import tkinter.messagebox as messagebox
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from typing import Any, Self
+
 from core import interpreter, token
 
-from . import completion
-from . import editing
-from . import highlight
-from . import preference
+from . import completion, editing, highlight, preference
 from . import run as runner
 
 APP_TITLE = "EPScript IDLE"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 SETTINGS_PATH = os.path.join(BASE_DIR, "settings.json")
 CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
-FONT_FALLBACKS = ("JetBrains Mono", "JetBrains Mono NL", "Consolas", "Menlo", "DejaVu Sans Mono", "Courier New")
+FONT_FALLBACKS = (
+    "JetBrains Mono",
+    "JetBrains Mono NL",
+    "Consolas",
+    "Menlo",
+    "DejaVu Sans Mono",
+    "Courier New",
+)
 
 DEFAULT_SETTINGS = {
     "indent": 4,
@@ -39,7 +45,7 @@ DEFAULT_SETTINGS = {
 run_ui = []
 
 
-def load_settings():
+def load_settings() -> Any:
     for path in (CONFIG_PATH, SETTINGS_PATH):
         try:
             with open(path, "r", encoding="utf-8") as handle:
@@ -50,34 +56,42 @@ def load_settings():
 
 
 class IdleFunction:
-    def __init__(self, idle):
+    def __init__(self: Self, idle: Any) -> None:
         self.idle = idle
 
-    def create(self):
+    def create(self: Self) -> None:
         if not self.idle.confirm_save():
             return
         self.idle.set_content("", "undefined")
         self.idle.content_bar.focus_set()
 
-    def new_file(self):
+    def new_file(self: Self) -> None:
         if not self.idle.confirm_save():
             return
         filename = filedialog.asksaveasfilename(
             defaultextension=".eps",
-            filetypes=[("EPScript ASCII", "*.eps"), ("EPScript 中文", "*.epsc"), ("All files", "*.*")],
+            filetypes=[
+                ("EPScript ASCII", "*.eps"),
+                ("EPScript 中文", "*.epsc"),
+                ("All files", "*.*"),
+            ],
         )
         if not filename:
             return
         self.idle.set_content("", filename)
         self.idle.content_bar.focus_set()
 
-    def open_file(self):
+    def open_file(self: Self) -> None:
         if not self.idle.confirm_save():
             return
         filename = filedialog.askopenfilename(
             defaultextension=".eps",
-            filetypes=[("EPScript Source File", "*.eps *.epsc"), ("EPScript ASCII", "*.eps"),
-                       ("EPScript 中文", "*.epsc"), ("All files", "*.*")],
+            filetypes=[
+                ("EPScript Source File", "*.eps *.epsc"),
+                ("EPScript ASCII", "*.eps"),
+                ("EPScript 中文", "*.epsc"),
+                ("All files", "*.*"),
+            ],
         )
         if not filename:
             return
@@ -89,21 +103,25 @@ class IdleFunction:
             return
         self.idle.set_content(content, filename)
 
-    def save_file(self):
+    def save_file(self: Self) -> Any:
         if self.idle.filename == "undefined":
             return self.save_as_file()
         return self._write_file(self.idle.filename)
 
-    def save_as_file(self):
+    def save_as_file(self: Self) -> Any:
         filename = filedialog.asksaveasfilename(
             defaultextension=".eps",
-            filetypes=[("EPScript ASCII", "*.eps"), ("EPScript 中文", "*.epsc"), ("All files", "*.*")],
+            filetypes=[
+                ("EPScript ASCII", "*.eps"),
+                ("EPScript 中文", "*.epsc"),
+                ("All files", "*.*"),
+            ],
         )
         if not filename:
             return False
         return self._write_file(filename)
 
-    def _write_file(self, filename):
+    def _write_file(self: Self, filename: Any) -> bool:
         try:
             with open(filename, "w", encoding="utf-8") as handle:
                 handle.write(self.idle.content_bar.get("1.0", "end-1c"))
@@ -118,11 +136,13 @@ class IdleFunction:
         return True
 
     @staticmethod
-    def preference(x, y, config, syntaxes=None, function=None):
+    def preference(
+        x: Any, y: Any, config: Any, syntaxes: Any = None, function: Any = None
+    ) -> None:
         preference.Configure(x, y, config, syntaxes, function)
 
     @staticmethod
-    def auto_indent(event):
+    def auto_indent(event: Any) -> str:
         text = event.widget
 
         line = text.get("insert linestart", "insert")
@@ -132,7 +152,7 @@ class IdleFunction:
         text.insert("insert", f"\n{whitespace}")
         return "break"
 
-    def run(self, is_selection=False):
+    def run(self: Self, is_selection: Any = False) -> Any:
         global run_ui
         for window in run_ui:
             try:
@@ -143,15 +163,18 @@ class IdleFunction:
 
         x, y = self.idle.outer_position()
         window = runner.RunUI(
-            self.idle, x, y,
-            self.idle.winfo_width(), is_selection,
+            self.idle,
+            x,
+            y,
+            self.idle.winfo_width(),
+            is_selection,
         )
         run_ui.append(window)
         return window
 
 
 class Idle(tk.Tk):
-    def __init__(self, syntaxes, builtin):
+    def __init__(self: Self, syntaxes: Any, builtin: Any) -> None:
         super().__init__()
 
         self.filename = "undefined"
@@ -187,7 +210,7 @@ class Idle(tk.Tk):
         self.content_bar.focus_set()
         self.protocol("WM_DELETE_WINDOW", self.on_close)
 
-    def _pick_font(self, configured):
+    def _pick_font(self: Self, configured: Any) -> Any:
         families = set(font.families(self))
         if configured in families:
             return configured
@@ -196,54 +219,89 @@ class Idle(tk.Tk):
                 return candidate
         return font.nametofont("TkFixedFont").actual("family")
 
-    def _build_menu(self):
+    def _build_menu(self: Self) -> None:
         menu_bar = tk.Menu(self)
 
         self.edit_menu = tk.Menu(menu_bar, tearoff=False)
-        self.edit_menu.add_command(label="New", accelerator="Ctrl+N",
-                                   command=lambda: IdleFunction(self).create())
-        self.edit_menu.add_command(label="New File", accelerator="Ctrl+Shift+N",
-                                   command=lambda: IdleFunction(self).new_file())
-        self.edit_menu.add_command(label="Open ...", accelerator="Ctrl+O",
-                                   command=lambda: IdleFunction(self).open_file())
-        self.edit_menu.add_command(label="Save", accelerator="Ctrl+S",
-                                   command=lambda: IdleFunction(self).save_file())
-        self.edit_menu.add_command(label="Save As ...", accelerator="Ctrl+Shift+S",
-                                   command=lambda: IdleFunction(self).save_as_file())
+        self.edit_menu.add_command(
+            label="New",
+            accelerator="Ctrl+N",
+            command=lambda: IdleFunction(self).create(),
+        )
+        self.edit_menu.add_command(
+            label="New File",
+            accelerator="Ctrl+Shift+N",
+            command=lambda: IdleFunction(self).new_file(),
+        )
+        self.edit_menu.add_command(
+            label="Open ...",
+            accelerator="Ctrl+O",
+            command=lambda: IdleFunction(self).open_file(),
+        )
+        self.edit_menu.add_command(
+            label="Save",
+            accelerator="Ctrl+S",
+            command=lambda: IdleFunction(self).save_file(),
+        )
+        self.edit_menu.add_command(
+            label="Save As ...",
+            accelerator="Ctrl+Shift+S",
+            command=lambda: IdleFunction(self).save_as_file(),
+        )
         menu_bar.add_cascade(label="Edit", menu=self.edit_menu)
 
         self.view_menu = tk.Menu(menu_bar, tearoff=False)
-        self.view_menu.add_command(label="Preference", accelerator="Ctrl+Shift+P",
-                                   command=self.open_preference)
+        self.view_menu.add_command(
+            label="Preference", accelerator="Ctrl+Shift+P", command=self.open_preference
+        )
         menu_bar.add_cascade(label="View", menu=self.view_menu)
 
         self.run_menu = tk.Menu(menu_bar, tearoff=False)
-        self.run_menu.add_command(label="Run Whole", accelerator="F5",
-                                  command=lambda: IdleFunction(self).run())
-        self.run_menu.add_command(label="Run Selection", accelerator="Alt+F5",
-                                  command=lambda: IdleFunction(self).run(is_selection=True))
+        self.run_menu.add_command(
+            label="Run Whole",
+            accelerator="F5",
+            command=lambda: IdleFunction(self).run(),
+        )
+        self.run_menu.add_command(
+            label="Run Selection",
+            accelerator="Alt+F5",
+            command=lambda: IdleFunction(self).run(is_selection=True),
+        )
         menu_bar.add_cascade(label="Run", menu=self.run_menu)
 
         self["menu"] = menu_bar
 
-    def _build_view(self):
+    def _build_view(self: Self) -> None:
         self.status_bar = tk.Frame(self, bg="#F0F0F0")
         self.status_bar.pack(side=tk.BOTTOM, fill=tk.X)
 
         self.yscroll_bar = tk.Scrollbar(self, orient=tk.VERTICAL)
         self.line_bar = tk.Text(
-            self, width=3, bg="#E8E8E8", state=tk.DISABLED, yscrollcommand=self.yscroll_bar.set,
-            font=(self.font_name, self.font_size), padx=4, pady=4,
-            borderwidth=0, highlightthickness=0,
+            self,
+            width=3,
+            bg="#E8E8E8",
+            state=tk.DISABLED,
+            yscrollcommand=self.yscroll_bar.set,
+            font=(self.font_name, self.font_size),
+            padx=4,
+            pady=4,
+            borderwidth=0,
+            highlightthickness=0,
         )
         self.line_bar.pack(side=tk.LEFT, fill=tk.Y)
 
         self.xscroll_bar = tk.Scrollbar(self, orient=tk.HORIZONTAL)
         self.content_bar = tk.Text(
-            self, wrap=tk.NONE, undo=True,
-            xscrollcommand=self.xscroll_bar.set, yscrollcommand=self._on_scroll,
-            font=(self.font_name, self.font_size), padx=6, pady=4,
-            borderwidth=0, highlightthickness=0,
+            self,
+            wrap=tk.NONE,
+            undo=True,
+            xscrollcommand=self.xscroll_bar.set,
+            yscrollcommand=self._on_scroll,
+            font=(self.font_name, self.font_size),
+            padx=6,
+            pady=4,
+            borderwidth=0,
+            highlightthickness=0,
         )
 
         self.xscroll_bar.configure(command=self.content_bar.xview)
@@ -258,14 +316,30 @@ class Idle(tk.Tk):
         self.content_bar.tag_config("match", background="#CFE3FF")
         self.content_bar.tag_config("error_line", background="#FDE7E9")
 
-        self.status_left = tk.Label(self.status_bar, text="", anchor="w", bg="#F0F0F0", fg="#333333",
-                                    padx=8, pady=1, font=(self.font_name, 8))
+        self.status_left = tk.Label(
+            self.status_bar,
+            text="",
+            anchor="w",
+            bg="#F0F0F0",
+            fg="#333333",
+            padx=8,
+            pady=1,
+            font=(self.font_name, 8),
+        )
         self.status_left.pack(side="left")
-        self.status_right = tk.Label(self.status_bar, text="", anchor="e", bg="#F0F0F0", fg="#666666",
-                                     padx=8, pady=1, font=(self.font_name, 8))
+        self.status_right = tk.Label(
+            self.status_bar,
+            text="",
+            anchor="e",
+            bg="#F0F0F0",
+            fg="#666666",
+            padx=8,
+            pady=1,
+            font=(self.font_name, 8),
+        )
         self.status_right.pack(side="right")
 
-    def _bind_events(self):
+    def _bind_events(self: Self) -> None:
         self.bind("<F5>", lambda event: IdleFunction(self).run())
         self.bind("<Alt-F5>", lambda event: IdleFunction(self).run(is_selection=True))
         self.bind("<Control-n>", lambda event: IdleFunction(self).create())
@@ -277,7 +351,9 @@ class Idle(tk.Tk):
         self.bind("<Control-P>", lambda event: self.open_preference())
 
         self.content_bar.bind("<KeyRelease>", self._collect)
-        self.content_bar.bind("<ButtonRelease-1>", lambda event: self.update_status(), add="+")
+        self.content_bar.bind(
+            "<ButtonRelease-1>", lambda event: self.update_status(), add="+"
+        )
         self.content_bar.bind("<Return>", self._on_return)
         self.content_bar.bind("<Tab>", self._on_tab)
         self.content_bar.bind("<Shift-Tab>", self._on_shift_tab)
@@ -288,11 +364,11 @@ class Idle(tk.Tk):
         self.content_bar.bind("<Down>", lambda event: self._popup_move(event, 1))
         self.content_bar.bind("<Escape>", self._on_escape)
 
-    def _on_scroll(self, first, last):
+    def _on_scroll(self: Self, first: Any, last: Any) -> None:
         self.yscroll_bar.set(first, last)
         self.line_bar.yview_moveto(first)
 
-    def _collect(self, event=None):
+    def _collect(self: Self, event: Any = None) -> None:
         char = event.char if event is not None else ""
         word_char = bool(char) and bool(re.match(r"\w", char))
 
@@ -320,7 +396,7 @@ class Idle(tk.Tk):
         self.schedule_highlight()
         self.update_status()
 
-    def _on_return(self, event=None):
+    def _on_return(self: Self, event: Any = None) -> Any:
         if self.completion.is_open():
             self.completion.accept()
             return "break"
@@ -331,7 +407,7 @@ class Idle(tk.Tk):
             return "break"
         return IdleFunction.auto_indent(event)
 
-    def _on_tab(self, event=None):
+    def _on_tab(self: Self, event: Any = None) -> str:
         if self.completion.is_open():
             self.completion.accept()
             return "break"
@@ -343,7 +419,7 @@ class Idle(tk.Tk):
         self.content_bar.insert(tk.INSERT, " " * int(self.settings["indent"]))
         return "break"
 
-    def _on_shift_tab(self, event=None):
+    def _on_shift_tab(self: Self, event: Any = None) -> str:
         line_start = self.content_bar.index("insert linestart")
         prefix = self.content_bar.get(line_start, tk.INSERT)
         spaces = len(prefix) - len(prefix.lstrip(" "))
@@ -352,36 +428,38 @@ class Idle(tk.Tk):
             self.content_bar.delete(f"insert -{count}c", tk.INSERT)
         return "break"
 
-    def _on_complete(self, event=None):
+    def _on_complete(self: Self, event: Any = None) -> str:
         self.completion.open(members=False)
         return "break"
 
-    def _popup_move(self, event, delta):
+    def _popup_move(self: Self, event: Any, delta: Any) -> str | None:
         if not self.completion.is_open():
             return None
         self.completion.move(delta)
         return "break"
 
-    def _on_escape(self, event=None):
+    def _on_escape(self: Self, event: Any = None) -> str | None:
         self.suppress_completion = True
         if not self.completion.is_open():
             return None
         self.completion.close()
         return "break"
 
-    def schedule_highlight(self):
+    def schedule_highlight(self: Self) -> None:
         if self.highlight_job is not None:
             self.after_cancel(self.highlight_job)
         self.highlight_job = self.after(120, self.update_highlight)
 
-    def update_highlight(self):
+    def update_highlight(self: Self) -> None:
         self.highlight_job = None
-        highlight.highlight(self.content_bar, self.syntaxes, self.builtin, self.settings)
+        highlight.highlight(
+            self.content_bar, self.syntaxes, self.builtin, self.settings
+        )
 
-    def lines(self):
+    def lines(self: Self) -> Any:
         return self.content_bar.get("1.0", "end-1c").split("\n")
 
-    def word_before_cursor(self):
+    def word_before_cursor(self: Self) -> Any:
         index = self.content_bar.index(tk.INSERT)
         prefix = ""
         while True:
@@ -395,31 +473,37 @@ class Idle(tk.Tk):
             index = previous
         return index, prefix
 
-    def update_status(self):
+    def update_status(self: Self) -> None:
         line, column = self.content_bar.index(tk.INSERT).split(".")
-        name = os.path.basename(self.filename) if self.filename != "undefined" else "untitled.eps"
+        name = (
+            os.path.basename(self.filename)
+            if self.filename != "undefined"
+            else "untitled.eps"
+        )
         mark = "*" if self.is_modified() else ""
         self.status_left.configure(text=f"{name}{mark}")
         self.status_right.configure(text=f"Ln {line}, Col {int(column) + 1}")
 
-    def mark_error_line(self, line_number):
+    def mark_error_line(self: Self, line_number: Any) -> None:
         self.content_bar.tag_remove("error_line", "1.0", "end")
-        self.content_bar.tag_add("error_line", f"{line_number}.0", f"{line_number}.end +1c")
+        self.content_bar.tag_add(
+            "error_line", f"{line_number}.0", f"{line_number}.end +1c"
+        )
         self.content_bar.see(f"{line_number}.0")
         self.content_bar.mark_set(tk.INSERT, f"{line_number}.0")
         self.content_bar.focus_set()
         self.update_status()
 
-    def outer_position(self):
+    def outer_position(self: Self) -> Any:
         match = re.match(r"\d+x\d+\+(-?\d+)\+(-?\d+)", self.wm_geometry())
         if match:
             return int(match.group(1)), int(match.group(2))
         return self.winfo_x(), self.winfo_y()
 
-    def is_modified(self):
+    def is_modified(self: Self) -> Any:
         return self.lines() != self.saved_lines
 
-    def update_line(self):
+    def update_line(self: Self) -> None:
         lines = self.lines()
         mark = "*" if lines != self.saved_lines else ""
         self.title(f"{mark}{self.filename} | {APP_TITLE}")
@@ -427,11 +511,13 @@ class Idle(tk.Tk):
         digits = len(str(len(lines)))
         self.line_bar.configure(state=tk.NORMAL, width=max(3, digits + 1))
         self.line_bar.delete("1.0", tk.END)
-        self.line_bar.insert(tk.END, "\n".join(str(number) for number in range(1, len(lines) + 1)))
+        self.line_bar.insert(
+            tk.END, "\n".join(str(number) for number in range(1, len(lines) + 1))
+        )
         self.line_bar.configure(state=tk.DISABLED)
         self.line_bar.yview_moveto(self.content_bar.yview()[0])
 
-    def set_content(self, content, filename):
+    def set_content(self: Self, content: Any, filename: Any) -> None:
         self.filename = filename
         self.content_bar.delete("1.0", tk.END)
         self.content_bar.insert("1.0", content)
@@ -442,26 +528,30 @@ class Idle(tk.Tk):
         self.update_highlight()
         self.update_status()
 
-    def confirm_save(self):
+    def confirm_save(self: Self) -> Any:
         if not self.is_modified():
             return True
-        answer = messagebox.askyesnocancel(APP_TITLE, "当前文件有改动，要先保存吗？\nSave changes first?")
+        answer = messagebox.askyesnocancel(
+            APP_TITLE, "当前文件有改动，要先保存吗？\nSave changes first?"
+        )
         if answer is None:
             return False
         if answer:
             return bool(IdleFunction(self).save_file())
         return True
 
-    def open_preference(self):
-        preference.Configure(self.winfo_x(), self.winfo_y(), self.settings, self.syntaxes, self.builtin)
+    def open_preference(self: Self) -> None:
+        preference.Configure(
+            self.winfo_x(), self.winfo_y(), self.settings, self.syntaxes, self.builtin
+        )
 
-    def on_close(self):
+    def on_close(self: Self) -> None:
         if not self.confirm_save():
             return
         self.destroy()
 
 
-def main():
+def main() -> None:
     Idle(
         list(token.tokens.KWLIST_EN) + list(token.tokens.KWLIST_ZH),
         sorted(interpreter.SymbolTable_.symbol_table),

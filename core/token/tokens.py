@@ -1,37 +1,34 @@
-# -*- coding: utf-8 -*-
-
-# 关键
 KWLIST_EN = [
-    "var",  # 0
-    "true",   # 1
-    "false",   # 2
-    "null",   # 3
-    "if",   # 4
-    "else",   # 5
-    "function",   # 6
-    "for",   # 7
-    "from",   # 8
-    "to",   # 9
-    "step",   # 10
-    "while",   # 11
-    "break",  # 12
-    "continue",  # 13
-    "return",   # 14
-    "class",  # 15
-    "self",   # 16
-    "super",  # 17
-    "abstract",  # 18
-    "static",  # 19
-    "extends",  # 20
-    "import",  # 21
-    "as",  # 22
-    "and",  # 23
-    "or",  # 24
-    "not",  # 25
-    "could",  # 26
-    "you",  # 27
-    "please",  # 28
-    "kindly",  # 29
+    "var",
+    "true",
+    "false",
+    "null",
+    "if",
+    "else",
+    "function",
+    "for",
+    "from",
+    "to",
+    "step",
+    "while",
+    "break",
+    "continue",
+    "return",
+    "class",
+    "self",
+    "super",
+    "abstract",
+    "static",
+    "extends",
+    "import",
+    "as",
+    "and",
+    "or",
+    "not",
+    "could",
+    "you",
+    "please",
+    "kindly",
 ]
 KWLIST_ZH = [
     "设置",
@@ -66,47 +63,47 @@ KWLIST_ZH = [
     "恳请",
 ]
 
-# 数据结构
+
 STRING = "STRING"
 INT = "INTEGER"
 FLOAT = "FLOAT"
 LIST = "LIST"
-# 特殊数据结构
-LAZY = "LAZY"    # 懒加载
+
+LAZY = "LAZY"
 VARIABLE = "VARIABLE"
 KEYWORD = "KEYWORD"
-# 标志
-LEFT_PARENT = "LEFT_PARENT"  # (
-RIGHT_PARENT = "RIGHT_PARENT"  # )
-LEFT_BRACKET = "LEFT_BRACKET"  # [
-RIGHT_BRACKET = "RIGHT_BRACKET"   # ]
-LEFT_FLAG = "LEFT_FLAG"    # {
-RIGHT_FLAG = "RIGHT_FLAG"   # }
-# 符号
-COMMA = "COMMA"  # ,
-PLUS = "PLUS"  # +
-MINUS = "MINUS"  # -
-MULTIPLY = "MULTIPLY"  # *
-DIVIDE = "DIVIDE"  # /
-MOD = "MOD"  # %
-POW = "POW"  # **
-COPY = "COPY_VALUE"   # =
-EQUAL = "EQUAL_TO"   # ==
-GREATER = "GREETER"   # >
-GREATER_EQUAL = "GREETER_EQUAL"  # >=
-LESSER = "LESSER"  # <
-LESSER_EQUAL = "LESSER_EQUAL"  # <=
-NOT_EQUAL = "NOT_EQUAL"  # !=
-AND = "AND"  # &
-OR = "OR"  # |
-NOT = "NOT"   # !
-ONION = "ONION"  # :
-DOT = "DOT"  # .
-AT = "AT"  # @
-DOLLAR = "DOLLAR"  # $
-MAYBE = "MAYBE"  # ?
 
-# 逻辑词和 & | ! 共用一个记号，语法分析里就不用再分关键字
+LEFT_PARENT = "LEFT_PARENT"
+RIGHT_PARENT = "RIGHT_PARENT"
+LEFT_BRACKET = "LEFT_BRACKET"
+RIGHT_BRACKET = "RIGHT_BRACKET"
+LEFT_FLAG = "LEFT_FLAG"
+RIGHT_FLAG = "RIGHT_FLAG"
+
+COMMA = "COMMA"
+PLUS = "PLUS"
+MINUS = "MINUS"
+MULTIPLY = "MULTIPLY"
+DIVIDE = "DIVIDE"
+MOD = "MOD"
+POW = "POW"
+COPY = "COPY_VALUE"
+EQUAL = "EQUAL_TO"
+GREATER = "GREETER"
+GREATER_EQUAL = "GREETER_EQUAL"
+LESSER = "LESSER"
+LESSER_EQUAL = "LESSER_EQUAL"
+NOT_EQUAL = "NOT_EQUAL"
+AND = "AND"
+OR = "OR"
+NOT = "NOT"
+ONION = "ONION"
+DOT = "DOT"
+AT = "AT"
+DOLLAR = "DOLLAR"
+MAYBE = "MAYBE"
+
+
 KEYWORD_OPERATORS = {
     "and": AND,
     "or": OR,

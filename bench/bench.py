@@ -1,6 +1,7 @@
 import argparse
 import contextlib
 import cProfile
+import importlib
 import io
 import os
 import pstats
@@ -11,8 +12,8 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(ROOT)
 
-from core import exception
-from core import interpreter
+exception = importlib.import_module("core.exception")
+interpreter = importlib.import_module("core.interpreter")
 
 CASES = {
     "fib(18)": """
@@ -74,13 +75,13 @@ output(max(1, 2))
 }
 
 
-def fresh_table():
+def fresh_table() -> interpreter.SymbolTable:
     table = interpreter.SymbolTable()
     table.symbol_table.update(interpreter.SymbolTable_.symbol_table)
     return table
 
 
-def run_once(source):
+def run_once(source: str) -> interpreter.RuntimeResult:
     with contextlib.redirect_stdout(io.StringIO()):
         result = interpreter.run(source, False, "<bench>", "<module>", fresh_table())
 
@@ -91,7 +92,7 @@ def run_once(source):
     return result
 
 
-def measure(source, rounds):
+def measure(source: str, rounds: int) -> float:
     run_once(source)
     times = []
     for _ in range(rounds):
@@ -101,7 +102,7 @@ def measure(source, rounds):
     return statistics.median(times)
 
 
-def profile(source):
+def profile(source: str) -> None:
     profiler = cProfile.Profile()
     profiler.enable()
     run_once(source)
@@ -109,7 +110,7 @@ def profile(source):
     pstats.Stats(profiler).sort_stats("tottime").print_stats(20)
 
 
-def main():
+def main() -> None:
     argument_parser = argparse.ArgumentParser()
     argument_parser.add_argument("--rounds", type=int, default=5)
     argument_parser.add_argument("--profile", action="store_true")
